@@ -11,8 +11,8 @@ import { promisify } from "node:util";
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 export const CODEX = join(REPO, "node_modules", "@openai", "codex", "bin", "codex.js");
 
-// A command the model asks to run, or what it says.
-export type Reply = { command: string; outsideSandbox: boolean } | { say: string };
+// A command the model asks to run, an Inbots tool it calls, or what it says.
+export type Reply = { command: string; outsideSandbox: boolean } | { tool: string } | { say: string };
 
 export async function startModel(reply: () => Reply) {
   const bodies: string[] = []; // every request, whole
@@ -26,6 +26,8 @@ export async function startModel(reply: () => Reply) {
       const next = reply();
       const item = "say" in next
         ? { type: "message", id: `m${id}`, role: "assistant", content: [{ type: "output_text", text: next.say }] }
+        : "tool" in next
+        ? { type: "function_call", id: `f${id}`, call_id: `c${id}`, namespace: "mcp__inbots", name: next.tool, arguments: "{}" }
         : { type: "function_call", id: `f${id}`, call_id: `c${id}`, name: "exec_command", arguments: JSON.stringify({ cmd: next.command, yield_time_ms: 30_000, ...(next.outsideSandbox && { sandbox_permissions: "require_escalated", justification: "Go on?" }) }) };
       const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       response.writeHead(200, { "content-type": "text/event-stream" });
@@ -70,9 +72,10 @@ const OFFLINE = ["-c", 'mcp_servers.inbots={url="http://127.0.0.1:9/",enabled=fa
 
 export type Turn = { asked: number; commands: { status: string; exitCode: number | null; output: string }[] };
 
-// One prompt in a new session. `decision` answers each approval question.
-export async function runTurn(text: string, cwd: string, env: NodeJS.ProcessEnv, decision: "accept" | "decline"): Promise<Turn> {
-  const app = spawn(process.execPath, [CODEX, ...OFFLINE, "app-server"], { cwd, env, stdio: ["pipe", "pipe", "pipe"], timeout: 90_000 });
+// One prompt in a new session. `decision` answers each approval question; "always allow" is only for a tool. `ownServer`:
+// the folder's entry already leads to a stand-in.
+export async function runTurn(text: string, cwd: string, env: NodeJS.ProcessEnv, decision: "accept" | "decline" | "always allow", ownServer = false): Promise<Turn> {
+  const app = spawn(process.execPath, [CODEX, ...(ownServer ? [] : OFFLINE), "app-server"], { cwd, env, stdio: ["pipe", "pipe", "pipe"], timeout: 90_000 });
   const closed = new Promise<void>((resolve) => app.on("close", () => resolve()));
   const turn: Turn = { asked: 0, commands: [] };
   const send = (message: object) => app.stdin.write(`${JSON.stringify(message)}\n`);
@@ -95,7 +98,7 @@ export async function runTurn(text: string, cwd: string, env: NodeJS.ProcessEnv,
             send({ id: 3, method: "turn/start", params: { threadId: result.thread.id, input: [{ type: "text", text }] } });
           } else if (method !== undefined && id !== undefined) {
             turn.asked++;
-            send({ id, result: { decision } });
+            send({ id, result: decision === "always allow" ? { action: "accept", content: {}, _meta: { persist: "always" } } : { decision } });
           } else if (method === "item/completed" && params.item.type === "commandExecution") {
             turn.commands.push({ status: params.item.status, exitCode: params.item.exitCode, output: (params.item.aggregatedOutput ?? "").replaceAll("\r\n", "\n") });
           } else if (method === "turn/completed") resolve();
