@@ -93,10 +93,18 @@ test("status: each line's other texts", async () => {
   // In Codex's sandbox nothing may be called stopped only because it can't be seen.
   claimThreadLock("agent_2", "t9", lock(folder));
   utimesSync(join(waitersDir(), "agent_2.t9.lock"), 1, 1);
+  runner.server.status = 503; // no network there, so no answer from Inbots
   const sandboxed = await status(stopped, { CODEX_SANDBOX_NETWORK_DISABLED: "1" });
+  runner.server.status = undefined;
   assert.match(sandboxed, /Listener: +couldn't check from here/);
   assert.match(sandboxed, /Waiter: +couldn't check from here/);
   assert.doesNotMatch(sandboxed, /not running|stopped/);
+  // Codex sets that variable for a command it runs outside the sandbox too. An answer from Inbots shows the difference.
+  const approved = await status(stopped, { CODEX_SANDBOX_NETWORK_DISABLED: "1" });
+  assert.match(approved, /Listener: +not running\. In a terminal run: inbots listen/);
+  assert.match(approved, /Waiter: +stopped unexpectedly in thread t9\./);
+  // A sandbox can have network access.
+  assert.match(await status(stopped, { CODEX_SANDBOX: "seatbelt", CODEX_SANDBOX_NETWORK_DISABLED: "1" }), /Listener: +couldn't check from here/);
 
   writeFileSync(config(folder), "");
   assert.match(await status(), /Tools: +not loaded: the Inbots entry in \.codex\/config\.toml is missing or was changed.*\$inbots:connect agent_2/);
