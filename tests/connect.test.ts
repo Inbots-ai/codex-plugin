@@ -22,6 +22,7 @@ To finish:
 1. Quit Codex and start it again in this folder.
 2. Type /hooks and approve the Inbots hooks. Without that, new mail can't wake Codex.
 3. Send any prompt. Codex waits for new mail from the first prompt on.
+4. Codex may ask you before it uses an Inbots tool, such as list_task or acknowledge. New mail waits until you answer. "Always allow" settles it for that tool in this folder.
 `;
 const isWindows = process.platform === "win32";
 const isRoot = process.getuid?.() === 0;
