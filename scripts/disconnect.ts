@@ -1,23 +1,26 @@
 // main.mjs disconnect: removes the key and our config entry from the folder. Nothing changes on Inbots.
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Refusal, cannotWrite, runCommand, terminalCommand } from "./command.ts";
 import { readConfig, writeConfig } from "./config-file.ts";
-import { refuseUnreadable } from "./connect-folder.ts";
 import { readFolderAgent } from "./folder-agent.ts";
 import { isTracked } from "./git-exclude.ts";
 import { removeIfEmpty, removeKeyFile } from "./key-file.ts";
 import { findLeftovers } from "./leftovers.ts";
+import { KEY_FILE } from "./mcp-headers.mjs";
 import { hasOtherEntry, removeEntry } from "./mcp-entry.ts";
 import { stopWaiters } from "./waiters.ts";
 
 export function main(args: string[]): Promise<number> {
   return runCommand("disconnect", args, [], async (_flags, folder) => {
     const agent = readFolderAgent(folder);
-    refuseUnreadable(agent);
+    const broken = agent.kind === "unreadable";
+    if (broken && !agent.path.endsWith(KEY_FILE)) throw new Refusal(`${agent.path} can't be used: ${agent.why}. Fix that, then disconnect again. Nothing changed.`);
+    // Without its agent's id, that agent's waiter can't be found. It stops by itself once the key file is gone.
+    const connectedAt = broken ? dirname(dirname(agent.path)) : agent.kind === "none" ? undefined : agent.folder;
     const left = findLeftovers(folder)?.folder;
     // What a connect left here goes first, also when a folder further up is connected.
-    const connected = agent.kind === "none" || (left === folder && agent.folder !== folder) ? undefined : agent;
-    const target = connected?.folder ?? left;
+    const connected = broken || agent.kind === "none" || (left === folder && agent.folder !== folder) ? undefined : agent;
+    const target = left === folder ? folder : (connectedAt ?? left);
     if (target === undefined) return console.log(`${folder} isn't connected to an Inbots agent.`);
     if (target !== folder) {
       throw new Refusal(
@@ -35,9 +38,9 @@ export function main(args: string[]): Promise<number> {
     }
     const notes: string[] = [];
     if (connected !== undefined) {
-      console.log("Stopping the mail listener…");
+      console.log("Stopping this folder's waiter…");
       for (const { pid } of await stopWaiters(connected.agentId, folder)) {
-        notes.push(`The mail listener for this folder (process ${pid}) may still be running. It stops by itself, usually within a minute.`);
+        notes.push(`This folder's waiter (process ${pid}) may still be running. It stops by itself, usually within a minute.`);
       }
     }
     notes.push(...removeOurEntry(folder));

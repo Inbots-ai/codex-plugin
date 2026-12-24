@@ -71,7 +71,7 @@ type KeyState = "works" | "rejected" | "unknown";
 const KEY_LINES: Record<KeyState, (agentId: string) => string> = {
   works: () => "works",
   rejected: (agentId) => `no longer works: the agent got a new key somewhere else. Type $inbots:connect ${agentId} to use it here again.`,
-  unknown: () => `${NO_CHECK} (Inbots didn't answer)`,
+  unknown: () => `${NO_CHECK} (no usable answer from Inbots)`,
 };
 
 // The first request that Codex itself sends. Inbots answers 401 only to a key it doesn't accept.

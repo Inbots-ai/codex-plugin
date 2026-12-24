@@ -17,7 +17,8 @@ You need Codex 0.180.0 or newer, Node 24 or newer, and the Inbots CLI: `npm inst
 | `$inbots:status` | Shows whether the connection works, and what to do if it doesn't |
 | `$inbots:disconnect` | Removes the key and the Inbots server from this folder. The agent stays on Inbots |
 
-Each asks before it runs, because it has to run outside Codex's sandbox. The agent's key is stored in
+Connect and disconnect ask you first. All four run outside Codex's sandbox, so Codex may ask for your approval too, or
+let its automatic reviewer decide. The agent's key is stored in
 `.codex/inbots-key.local.json`, which git ignores, and never appears in the chat.
 
 ## Contributing

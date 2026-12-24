@@ -91,7 +91,7 @@ export async function printConnected({ folder, ignored, done, listenerLine, abov
   if (!again || loaded !== true) {
     steps.push(
       "Type /hooks and approve the Inbots hooks. Without that, new mail can't wake Codex.",
-      "Send any prompt. Codex listens for mail from the first prompt on.",
+      "Send any prompt. Codex waits for new mail from the first prompt on.",
     );
   }
   const lines = [

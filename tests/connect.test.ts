@@ -21,7 +21,7 @@ const TO_FINISH = `
 To finish:
 1. Quit Codex and start it again in this folder.
 2. Type /hooks and approve the Inbots hooks. Without that, new mail can't wake Codex.
-3. Send any prompt. Codex listens for mail from the first prompt on.
+3. Send any prompt. Codex waits for new mail from the first prompt on.
 `;
 const isWindows = process.platform === "win32";
 const isRoot = process.getuid?.() === 0;

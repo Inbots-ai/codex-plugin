@@ -1,6 +1,6 @@
 ---
 name: status
-description: "Show whether this folder's Inbots connection works: its agent, key, tools, mail listener and waiter. Use it when the user asks about the state of Inbots here, or when Inbots tools or new mail don't arrive."
+description: "Show whether this folder's Inbots connection works: its agent, key, tools, listener and waiter. Use it when the user asks about the state of Inbots here, or when Inbots tools or new mail don't arrive."
 ---
 
 Show the state of this folder's Inbots connection. It changes nothing.

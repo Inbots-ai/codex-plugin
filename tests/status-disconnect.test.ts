@@ -68,7 +68,7 @@ test("status: each line's other texts", async () => {
   runner.server.accepts = new Set();
   assert.match(await status(), /Key: +no longer works: .* Type \$inbots:connect agent_2 to use it here again\./);
   runner.server.status = 503;
-  assert.match(await status(), /Key: +couldn't check \(Inbots didn't answer\)/);
+  assert.match(await status(), /Key: +couldn't check \(no usable answer from Inbots\)/);
   runner.server.status = undefined;
 
   assert.match(await status(), /Agent: +agent_2, not set up on this computer.*inbots agent setup --agent agent_2/);
@@ -141,7 +141,7 @@ test("disconnect: the user's settings stay, the key goes first, and only this fo
 
   const { code, out } = await runner.run(folder, ["disconnect"]);
   assert.equal(code, 0);
-  assert.equal(out, `Stopping the mail listener…
+  assert.equal(out, `Stopping this folder's waiter…
 Disconnected ${folder} from Inbots agent agent_4.
 The agent still exists on Inbots, and its key there didn't change.
 Quit Codex and start it again here to unload the Inbots tools.
@@ -162,7 +162,7 @@ test("disconnect finishes when a waiter can't be stopped, and names it", { timeo
   const timer = setInterval(() => signOfLife("agent_5", "t1"), 1000);
   const { code, out } = await runner.run(folder, ["disconnect"]).finally(() => clearInterval(timer));
   assert.equal(code, 0);
-  assert.match(out, /The mail listener for this folder \(process 999999\) may still be running\. It stops by itself/);
+  assert.match(out, /This folder's waiter \(process 999999\) may still be running\. It stops by itself/);
   assert.equal(readFolderAgent(folder).kind, "none");
   assert.equal(existsSync(join(folder, ".codex")), false, "it held nothing else");
 });
@@ -197,6 +197,19 @@ test("disconnect: an entry in git, a changed entry, and the entry alone", async 
   writeFileSync(config(alone), ENTRY);
   assert.equal((await runner.run(alone, ["disconnect"])).code, 0);
   assert.equal(existsSync(config(alone)), false);
+});
+
+test("disconnect with a broken key file removes that too", async () => {
+  const folder = connected("broken key", "agent_9");
+  mkdirSync(join(folder, "sub"));
+  writeFileSync(join(folder, KEY_FILE), `{"key":"${FAKE_KEY}`);
+  const was = snapshot(folder);
+  assert.equal((await runner.run(join(folder, "sub"), ["disconnect"])).code, 1);
+  assert.deepEqual(snapshot(folder), was);
+  const { code, out } = await runner.run(folder, ["disconnect"]);
+  assert.deepEqual([code, readFolderAgent(folder)], [0, { kind: "none" }]);
+  assert.match(out, /Removed what was left of an Inbots connection/);
+  assert.equal(existsSync(join(folder, ".codex")), false);
 });
 
 test("disconnect in a folder that can't be written, like in Codex's sandbox: nothing changes", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
