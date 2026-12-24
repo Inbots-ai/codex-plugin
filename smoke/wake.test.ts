@@ -1,0 +1,234 @@
+// The whole wake with real Codex and the real Inbots CLI (the versions `npm run tools` installs): the plugin's hooks, the
+// detached waiter, `codex queue`, and a stand-in for the model. A fresh home, a made-up agent, no sign-in.
+// "The server" is `codex app-server` over stdin and stdout, which works the same on every OS.
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { delimiter, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { listWaiters, stopWaiters } from "../scripts/waiters.ts";
+import { readError, readMark } from "../scripts/waiter-files.ts";
+import { installPrograms } from "../tests/support/fake-programs.ts";
+import { FAKE_KEY, connect, tempDir } from "../tests/support/folder-layouts.ts";
+import { useHome } from "../tests/support/home.ts";
+
+const REPO = fileURLToPath(new URL("..", import.meta.url));
+const CODEX = join(REPO, "node_modules", "@openai", "codex", "bin", "codex.js");
+const INBOTS = join(REPO, "node_modules", "@inbots", "cli", "dist", "inbots.js");
+const AGENT = "smoke_agent";
+const NOTICE = "[Inbots plugin] New mail: 1 task update. Call check_inbox and list_task.";
+// The real Inbots server must not see the fake key. The entry itself has to stay as shipped.
+const OFFLINE = ["-c", "mcp_servers.inbots.enabled=false"];
+
+const base = tempDir();
+const home = join(base, "home");
+const project = join(base, "project");
+const codexHome = join(base, "codex-home");
+const asked: string[] = []; // everything the model was sent, one entry per request
+let undoHome: () => void;
+let model: ReturnType<typeof createServer>;
+let env: NodeJS.ProcessEnv;
+let server: Server;
+
+before(async () => {
+  for (const dir of [home, codexHome]) mkdirSync(dir);
+  undoHome = useHome(home);
+  const load = (script: string) => `import(${JSON.stringify(pathToFileURL(script).href)});`;
+  env = { ...installPrograms(join(base, "bin"), { codex: load(CODEX), inbots: load(INBOTS) }), CODEX_HOME: codexHome };
+  if (process.platform !== "win32") env.PATH += `${delimiter}/usr/local/bin`; // git, on some machines
+  connect(project, AGENT);
+  setUpAgent();
+  model = await startModel();
+  const port = (model.address() as AddressInfo).port;
+  writeFileSync(join(codexHome, "config.toml"), `model = "stand-in"
+model_provider = "stand-in"
+[model_providers.stand-in]
+name = "stand-in"
+base_url = "http://127.0.0.1:${port}/v1"
+wire_api = "responses"
+[projects.'${project}']
+trust_level = "trusted"
+`);
+  // Only what a user gets. Codex reads the whole plugin before each hook, so node_modules would also make every hook slow.
+  const shipped = join(base, "shipped");
+  for (const file of execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO, encoding: "utf8" }).split("\n").filter(Boolean)) {
+    cpSync(join(REPO, file), join(shipped, file));
+  }
+  await codex(["plugin", "marketplace", "add", shipped]);
+  await codex(["plugin", "add", "inbots@inbots"]);
+  server = await startServer();
+  await trustHooks();
+});
+
+after(async () => {
+  await server?.stop();
+  const left = await stopWaiters(AGENT, project);
+  // Whatever happened above, no waiter may stay behind.
+  for (const { pid } of [...left, ...listWaiters(AGENT)]) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+  model?.close();
+  undoHome();
+});
+
+test("mail wakes an idle session, also after Codex's server restarts, and a one-shot run changes nothing", { timeout: 240_000 }, async () => {
+  const { thread } = await server.call<{ thread: { id: string } }>("thread/start", { cwd: project });
+  await prompt(thread.id, "hello");
+  await until("the model gets the session-start message", () => asked.some((text) => text.includes(`Inbots`) && text.includes("not typed by the user")));
+  await until("a waiter listens", () => listWaiters(AGENT).some(({ listening }) => listening));
+  const [waiter, ...others] = listWaiters(AGENT);
+  assert.deepEqual([waiter?.thread, waiter?.folder, others], [thread.id, project, []]);
+  await until("Stop leaves its mark", () => readMark(AGENT, thread.id)?.event === "Stop");
+
+  await notified("the first notice");
+  // Without the Stop hook, the second would take 10 minutes.
+  await notified("the second notice");
+
+  const before = asked.length;
+  await codex(["exec", ...OFFLINE, "--skip-git-repo-check", "one-shot"]);
+  assert.ok(asked.length > before);
+  assert.deepEqual(listWaiters(AGENT).map(({ pid, leftBehind }) => [pid, leftBehind]), [[waiter?.pid, false]]);
+
+  await server.stop();
+  await until("SessionEnd leaves its mark", () => readMark(AGENT, thread.id)?.event === "SessionEnd");
+  // Codex refuses this while the thread is open.
+  await codex(["exec", ...OFFLINE, "--skip-git-repo-check", "resume", thread.id, "one-shot again"]);
+  assert.equal(readMark(AGENT, thread.id)?.event, "SessionEnd", "the one-shot run looked like the session coming back");
+  server = await startServer();
+  await server.call("thread/resume", { threadId: thread.id });
+  await notified("a notice after the restart", 60_000);
+  assert.equal(listWaiters(AGENT)[0]?.pid, waiter?.pid, "the same waiter");
+
+  assert.deepEqual(await stopWaiters(AGENT, project), []);
+  assert.deepEqual(listWaiters(AGENT), []);
+  assert.throws(() => process.kill(waiter!.pid, 0), "the waiter still runs");
+  assert.equal(asked.join().includes(FAKE_KEY), false, "the model saw the key");
+});
+
+// An event arrives while the session is idle, and exactly one turn starts with exactly the notice.
+async function notified(what: string, ms = 30_000): Promise<void> {
+  const count = () => asked.filter((text) => text.endsWith(NOTICE)).length;
+  const before = count();
+  queueEvent();
+  await until(what, () => count() > before, ms);
+  assert.equal(count(), before + 1);
+}
+
+async function prompt(threadId: string, text: string): Promise<void> {
+  await server.call("turn/start", { threadId, input: [{ type: "text", text }] });
+  await until("the turn ends", () => asked.some((entry) => entry.endsWith(text)));
+}
+
+async function until(what: string, check: () => boolean, ms = 30_000): Promise<void> {
+  for (const end = Date.now() + ms; !check(); await new Promise((resolve) => setTimeout(resolve, 100))) {
+    assert.ok(Date.now() < end, `not in ${ms / 1000} s: ${what}. Waiters: ${JSON.stringify(listWaiters(AGENT))}, error: ${JSON.stringify(readError(AGENT))}, server: ${server.log().slice(-2000)}`);
+  }
+}
+
+// Not execFileSync: the stand-in model has to answer meanwhile.
+async function codex(args: string[]): Promise<void> {
+  const run = promisify(execFile)(process.execPath, [CODEX, ...args], { cwd: project, env, timeout: 60_000 });
+  run.child.stdin!.end(); // codex exec reads it to the end
+  await run;
+}
+
+type Server = { call: <T>(method: string, params: object) => Promise<T>; stop: () => Promise<void>; log: () => string };
+
+async function startServer(): Promise<Server> {
+  const child: ChildProcess = spawn(process.execPath, [CODEX, ...OFFLINE, "app-server"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"], timeout: 230_000 });
+  const closed = new Promise<void>((resolve) => child.on("close", () => resolve()));
+  const answers = new Map<number, (message: { result?: unknown; error?: unknown }) => void>();
+  let log = "";
+  let rest = "";
+  let id = 0;
+  child.stderr!.setEncoding("utf8").on("data", (chunk: string) => (log += chunk));
+  child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+    log += chunk;
+    const lines = (rest += chunk).split("\n");
+    rest = lines.pop()!;
+    for (const line of lines.filter(Boolean)) {
+      const message = JSON.parse(line);
+      if (message.method === undefined) answers.get(message.id)?.(message);
+    }
+  });
+  const send = (message: object) => child.stdin!.write(`${JSON.stringify(message)}\n`);
+  const call = async <T>(method: string, params: object): Promise<T> => {
+    const mine = ++id;
+    let timer: NodeJS.Timeout;
+    const answer = await new Promise<{ result?: unknown; error?: unknown }>((resolve, reject) => {
+      answers.set(mine, resolve);
+      timer = setTimeout(() => reject(new Error(`${method}: no answer in 30 s; ${log.slice(-2000)}`)), 30_000);
+      send({ id: mine, method, params });
+    }).finally(() => clearTimeout(timer));
+    assert.equal(answer.error, undefined, `${method}: ${JSON.stringify(answer.error)}`);
+    return answer.result as T;
+  };
+  await call("initialize", { clientInfo: { name: "inbots-smoke", version: "0" } });
+  send({ method: "initialized" });
+  return {
+    call,
+    log: () => log,
+    stop: async () => {
+      child.stdin!.end();
+      await closed;
+    },
+  };
+}
+
+// As Codex saves it when the user reviews the plugin's hooks.
+async function trustHooks(): Promise<void> {
+  const { data } = await server.call<{ data: { hooks: { key: string; currentHash: string }[] }[] }>("hooks/list", { cwds: [project] });
+  const hooks = data[0]!.hooks;
+  assert.equal(hooks.length, 3, JSON.stringify(data));
+  appendFileSync(join(codexHome, "config.toml"), hooks.map(({ key, currentHash }) => {
+    const [hook, contents] = currentHash.split("/");
+    return `\n[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hook}"\ntrusted_content_hash = "${contents}"\n`;
+  }).join(""));
+}
+
+// The CLI keeps an agent and its waiting events in files. No command adds an event without a server, so this copies
+// the layout of @inbots/cli 0.1.2 by hand. If a new version changes it, the first notice never comes.
+function setUpAgent(): void {
+  for (const sub of ["queue", "seen", "tmp", "taken"]) mkdirSync(join(home, ".inbots", "agents", AGENT, sub), { recursive: true, mode: 0o700 });
+  const agent = { id: AGENT, username: "smoke-bot", description: null, workspace: { id: "w_smoke", name: "Smoke" }, webhookUrl: null };
+  writeFileSync(join(home, ".inbots", "agents", AGENT, "agent.json"), JSON.stringify(agent), { mode: 0o600 });
+}
+
+// A task event: the CLI reports only message events to the server, so this needs no network.
+function queueEvent(): void {
+  const id = `ted_${randomBytes(4).toString("hex")}`;
+  const name = `${String(Date.now()).padStart(15, "0")}-000001-${randomBytes(4).toString("hex")}.${id}`;
+  writeFileSync(join(home, ".inbots", "agents", AGENT, "queue", name), JSON.stringify({ event: "task.updated", data: { taskEventDeliveryId: id, taskId: "t_smoke" } }), { mode: 0o600 });
+}
+
+// Answers every request with "ok", and keeps what it was asked: the text of all input, the newest last.
+async function startModel(): Promise<ReturnType<typeof createServer>> {
+  let count = 0;
+  const http = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      if (!request.url?.includes("/responses")) return void response.writeHead(404).end("{}");
+      const input = (JSON.parse(body).input ?? []) as { content?: { text?: string }[] }[];
+      asked.push(input.flatMap((item) => (Array.isArray(item.content) ? item.content : [])).map((part) => part.text ?? "").join("\n"));
+      const id = `resp_${++count}`;
+      const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      send("response.created", { response: { id } });
+      send("response.output_item.done", { output_index: 0, item: { type: "message", id: `msg_${count}`, role: "assistant", content: [{ type: "output_text", text: "ok" }] } });
+      send("response.completed", { response: { id, usage: { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 } } });
+      response.end();
+    });
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  return http;
+}

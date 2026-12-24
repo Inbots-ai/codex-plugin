@@ -16,10 +16,19 @@ npm run typecheck && npm test
 npm run smoke
 ```
 
-`npm run smoke` runs real Codex, at the version `npm run tools` installs. It uses a temporary home folder, no sign-in
-and no model, and never touches your own `~/.codex`.
+`npm run smoke` runs real Codex and the real Inbots CLI, at the versions `npm run tools` installs. It uses a temporary
+home folder, a stand-in for the model and no sign-in, and never touches your own `~/.codex` or `~/.inbots`.
 
 CI runs both on macOS, Linux and Windows, with Node 24.0.0 (the oldest the plugin accepts) and Node 26.
+
+## The waiter
+
+The hooks in `hooks/hooks.json` start one detached process per Codex session, the waiter (`scripts/waiter.ts`). It waits
+for the agent's events and puts one line into the session with `codex queue`.
+
+- It outlives the hook, so a test that starts one must stop it: use `stopWaiters`.
+- That line shows up as if the user had typed it. It holds counts only, never anything from a message.
+- Any changed file in the plugin makes Codex ask the user to review the hooks again. Until then no waiter starts.
 
 ## Keys
 
