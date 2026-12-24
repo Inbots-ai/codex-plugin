@@ -17,6 +17,7 @@ export const CHECK_MS = 5000; // the sign of life, the folder's agent, and wheth
 export const WAIT_S = 600; // one `inbots agent events --wait`: how long a CLI that hangs can go unnoticed
 export const RECHECK_S = 5; // the same after it hung, to see soon whether it works again
 export const ANSWER_MS = 60_000; // how much later than its wait it may answer
+export const STOP_LIMIT_MS = 5000; // for a stopped CLI to end. One stuck on a disk can outlive even a forced stop.
 export const RETRY_MS = 60_000; // after a command fails
 export const HOLD_MS = 10 * 60_000; // no second ring before the turn ends, or this long: Stop doesn't run after an interrupted turn
 export const QUEUE_LIMIT_MS = 60_000;
@@ -47,7 +48,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
   if (!isOurs(agent) || !(await lockThread(agent.folder))) return;
 
   // What `inbots agent events` is doing. It takes events off the disk, so nothing it prints may be lost.
-  let events: { key: string; since: number; stop: AbortController; done: Promise<void>; checksLeft: number } | undefined;
+  let events: { key: string; since: number; stop: AbortController; done: Promise<void>; checksLeft: number; stoppedAt?: number } | undefined;
   let hung = false; // the last call never answered
   let eventsRetryAt = 0;
   let queueRetryAt = 0;
@@ -68,8 +69,8 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
         signOfLife(agentId, thread);
         if (!(await checkAgent())) return;
         // Counted in checks, not by the clock: while the computer sleeps, the CLI can't answer either.
-        if (events !== undefined && --events.checksLeft <= 0) {
-          hung = true;
+        if (events !== undefined && --events.checksLeft === 0) {
+          noAnswer();
           events.stop.abort();
         }
         if (events !== undefined && !hung && d.now() - events.since >= CHECK_MS) works("events"); // still waiting
@@ -81,6 +82,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
       if (isListener() && agent.kind === "ok") {
         // After the one notice of an ended session, events stay on disk for the next one.
         if (events === undefined && ended?.rungFor === undefined && d.now() >= eventsRetryAt) startEvents(agent.key);
+        else if (events?.stop.signal.aborted) noAnswer(); // it was stopped, and is still there
         await ring();
       } else {
         await stopEvents();
@@ -185,7 +187,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
     const done = d.run("inbots", args, { env: { ...d.env, INBOTS_AGENT_KEY: key }, signal: stop.signal, onStdout })
       .then((result) => {
         if (rest.trim() !== "") addPending(agentId, eventKind(rest));
-        if (result.kind === "stopped") return events!.checksLeft <= 0 ? failed("inbots agent events didn't answer in time") : undefined;
+        if (result.kind === "stopped") return;
         hung = false;
         if (result.kind === "missing") return failed("the inbots command isn't on PATH");
         const said = firstLine(result.stderr);
@@ -204,9 +206,20 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
     }
   }
 
+  // Waits until it has ended, so that what it printed is kept, but not for one that can't end. That one stays in
+  // `events`: until it's gone, another would only get stuck as well.
   async function stopEvents(): Promise<void> {
-    events?.stop.abort();
-    await events?.done;
+    if (events === undefined) return;
+    events.stop.abort();
+    events.stoppedAt ??= d.now();
+    const left = events.stoppedAt + STOP_LIMIT_MS - d.now();
+    if (left > 0) await Promise.race([events.done, d.sleep(left)]);
+  }
+
+  function noAnswer(): void {
+    hung = true;
+    setError("events", "inbots agent events didn't answer in time");
+    eventsRetryAt = d.now() + RETRY_MS;
   }
 
   async function ring(): Promise<void> {

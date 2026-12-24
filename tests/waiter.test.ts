@@ -43,10 +43,11 @@ function makeWorld() {
     alive,
     waiting,
     listening,
+    unstick: [] as (() => void)[], // ends the stuck calls, one each
     rings: [] as { thread: string; text: string }[],
     keys: [] as (string | undefined)[],
     agent: { kind: "ok", folder: FOLDER, agentId: AGENT, key: FAKE_KEY } as FolderAgent,
-    inbots: undefined as ProgramResult | "hangs" | undefined, // what a call answers at once, instead of waiting
+    inbots: undefined as ProgramResult | "hangs" | "stuck" | undefined, // what a call answers at once, instead of waiting. "stuck" doesn't even end when it's stopped
     codex: { kind: "exited", code: 0, stdout: "Queued", stderr: "" } as ProgramResult | "never",
     read: (pid: number): Reading => {
       const startedAt = alive.get(pid);
@@ -95,8 +96,9 @@ function makeWorld() {
       return w.codex;
     }
     w.keys.push(env?.INBOTS_AGENT_KEY);
-    const hangs = w.inbots === "hangs";
-    if (w.inbots !== undefined && w.inbots !== "hangs") return w.inbots;
+    const hangs = w.inbots === "hangs" || w.inbots === "stuck";
+    const stuck = w.inbots === "stuck";
+    if (typeof w.inbots === "object") return w.inbots;
     let stdout = "";
     const take = () => {
       while (waiting.length > 0) stdout += `${waiting.shift()}\n`;
@@ -112,6 +114,7 @@ function makeWorld() {
       };
       const wake = () => void (take() && finish({ kind: "exited", code: 0, stdout, stderr: "" }));
       const stopped = () => finish({ kind: "stopped", stdout, stderr: "" });
+      if (stuck) return void w.unstick.push(stopped);
       signal?.addEventListener("abort", stopped);
       if (hangs) return;
       listening.add(wake);
@@ -249,6 +252,68 @@ test("inbots hangs: an error within 11 minutes that stays, and once it works aga
   await seconds(130);
   assert.equal(world.rings.length, 1);
   assert.equal(readError(AGENT), undefined);
+});
+
+test("inbots can't even be ended: the error shows anyway, nothing is started beside it, and mail rings once it's gone", async () => {
+  world.inbots = "stuck";
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(11 * 60 + 10);
+  const error = readError(AGENT);
+  assert.match(error?.cause ?? "", /didn't answer/);
+  world.inbots = undefined;
+  await seconds(60 * 60);
+  assert.deepEqual(readError(AGENT), error);
+  assert.equal(world.keys.length, 1);
+
+  world.unstick[0]!();
+  await seconds(130);
+  assert.equal(world.rings.length, 1);
+  assert.equal(readError(AGENT), undefined);
+});
+
+test("a new key while inbots can't be ended: an error within seconds, and the new key once it's gone", async () => {
+  world.inbots = "stuck";
+  startSession("t1");
+  await seconds(20);
+  assert.equal(readError(AGENT), undefined);
+  world.agent = { kind: "ok", folder: FOLDER, agentId: AGENT, key: "new key" };
+  world.inbots = undefined;
+  await seconds(12);
+  assert.match(readError(AGENT)?.cause ?? "", /didn't answer/);
+  world.unstick[0]!();
+  world.arrive(MESSAGE);
+  await seconds(130);
+  assert.deepEqual([world.keys.at(-1), world.rings.length, readError(AGENT)], ["new key", 1, undefined]);
+});
+
+test("another session takes over while inbots can't be ended: mail rings there", async () => {
+  world.inbots = "stuck";
+  startSession("t1");
+  await seconds(20);
+  world.inbots = undefined;
+  startSession("t2");
+  await seconds(5);
+  world.arrive(MESSAGE);
+  await seconds(5);
+  assert.deepEqual(world.rings.map(({ thread }) => thread), ["t2"]);
+  await seconds(60);
+  assert.equal(readError(AGENT), undefined);
+});
+
+test("the waiter is stopped, or the folder disconnected, while inbots can't be ended: it leaves within seconds", async () => {
+  world.inbots = "stuck";
+  const stopped = world.start("t1");
+  await seconds(20);
+  stopped.stop.abort();
+  await seconds(7);
+  assert.deepEqual([stopped.exited, readThreadLock(AGENT, "t1")], [true, undefined]);
+
+  const disconnected = world.start("t2");
+  await seconds(20);
+  world.agent = { kind: "none" } as FolderAgent;
+  await seconds(12);
+  assert.deepEqual([disconnected.exited, readThreadLock(AGENT, "t2"), readError(AGENT)], [true, undefined, undefined]);
 });
 
 test("after a CLI that hung, the error also goes without mail", async () => {
