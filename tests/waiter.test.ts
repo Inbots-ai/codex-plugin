@@ -442,17 +442,19 @@ test("Codex restarted: it listens again, rings once, and leaves later events on 
   assert.deepEqual(readPending(AGENT), []);
 });
 
-test("Codex restarted during the turn that a notice started, so no Stop came: the next mail still rings", async () => {
-  startSession("t1");
-  world.arrive(MESSAGE);
-  await seconds(2);
-  assert.equal(world.rings.length, 1);
-  writeMark(AGENT, "t1", "SessionEnd", { server });
-  world.alive.delete(1);
-  world.arrive(TASK);
-  await seconds(25);
-  assert.match(texts()[1]!, /New mail: 1 task update\./);
-});
+for (const [name, marks] of [["cut off a turn, so no Stop came", ["SessionEnd"]], ["came right after a turn, so SessionEnd replaced its Stop", ["Stop", "SessionEnd"]]] as const) {
+  test(`a Codex restart ${name}: the next mail still rings`, async () => {
+    startSession("t1");
+    world.arrive(MESSAGE);
+    await seconds(2);
+    assert.equal(world.rings.length, 1);
+    for (const event of marks) writeMark(AGENT, "t1", event, { server });
+    world.alive.delete(1);
+    world.arrive(TASK);
+    await seconds(25);
+    assert.match(texts()[1]!, /New mail: 1 task update\./);
+  });
+}
 
 test("Codex restarted while the computer slept: it still listens again", async () => {
   const waiter = startSession("t1");
