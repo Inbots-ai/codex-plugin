@@ -10,18 +10,18 @@ var isCommand = ["agents", "connect", "create", "status", "disconnect"].indexOf(
 function toSession(text) { process.stdout.write(text); }
 if (!requireNode("the Inbots plugin", undefined, what === "session-start" ? toSession : undefined)) {
   if (isCommand) process.exitCode = 1;
-} else {
-  // Early versions of Node 24 warn about .ts files.
+} else if (isCommand) {
+  // Early versions of Node 24 warn about .ts files. A hook's stderr isn't shown, a command's is.
   process.removeAllListeners("warning");
-  if (isCommand) {
-    import("./" + what + ".ts")
-      .then(function (module) { return module.main(process.argv.slice(3)); })
-      .then(function (code) { process.exitCode = code; })
-      .catch(function (error) {
-        process.stderr.write("Inbots: " + what + " failed: " + (error.code || error.message) + "\n");
-        process.exitCode = 1;
-      });
-  } else if (what === "session-start") import("./session-start.ts").then(function (module) { return module.main(); });
+  import("./" + what + ".ts")
+    .then(function (module) { return module.main(process.argv.slice(3)); })
+    .then(function (code) { process.exitCode = code; })
+    .catch(function (error) {
+      process.stderr.write("Inbots: " + what + " failed: " + (error.code || error.message) + "\n");
+      process.exitCode = 1;
+    });
+} else {
+  if (what === "session-start") import("./session-start.ts").then(function (module) { return module.main(); });
   else if (what === "turn-ended") import("./session-hooks.ts").then(function (module) { return module.turnEnded(); });
   else if (what === "session-ended") import("./session-hooks.ts").then(function (module) { return module.sessionEnded(); });
   else if (what === "waiter") import("./waiter.ts").then(function (module) { return module.main(process.argv.slice(3)); });
