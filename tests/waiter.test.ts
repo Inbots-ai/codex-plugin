@@ -46,7 +46,7 @@ function makeWorld() {
     rings: [] as { thread: string; text: string }[],
     keys: [] as (string | undefined)[],
     agent: { kind: "ok", folder: FOLDER, agentId: AGENT, key: FAKE_KEY } as FolderAgent,
-    inbots: undefined as ProgramResult | undefined, // what a call answers at once, instead of waiting
+    inbots: undefined as ProgramResult | "hangs" | undefined, // what a call answers at once, instead of waiting
     codex: { kind: "exited", code: 0, stdout: "Queued", stderr: "" } as ProgramResult | "never",
     read: (pid: number): Reading => {
       const startedAt = alive.get(pid);
@@ -95,14 +95,15 @@ function makeWorld() {
       return w.codex;
     }
     w.keys.push(env?.INBOTS_AGENT_KEY);
-    if (w.inbots !== undefined) return w.inbots;
+    const hangs = w.inbots === "hangs";
+    if (w.inbots !== undefined && w.inbots !== "hangs") return w.inbots;
     let stdout = "";
     const take = () => {
       while (waiting.length > 0) stdout += `${waiting.shift()}\n`;
       if (stdout !== "") onStdout?.(stdout);
       return stdout !== "";
     };
-    if (take()) return { kind: "exited", code: 0, stdout, stderr: "" };
+    if (!hangs && take()) return { kind: "exited", code: 0, stdout, stderr: "" };
     return new Promise((resolve) => {
       const finish = (result: ProgramResult) => {
         listening.delete(wake);
@@ -111,8 +112,10 @@ function makeWorld() {
       };
       const wake = () => void (take() && finish({ kind: "exited", code: 0, stdout, stderr: "" }));
       const stopped = () => finish({ kind: "stopped", stdout, stderr: "" });
-      listening.add(wake);
       signal?.addEventListener("abort", stopped);
+      if (hangs) return;
+      listening.add(wake);
+      void clock.sleep(Number(args[args.indexOf("--wait") + 1]) * 1000).then(() => finish({ kind: "exited", code: 0, stdout, stderr: "" }));
     });
   }
   return w;
@@ -225,6 +228,47 @@ test("inbots fails or is missing: an error, a retry after a minute, and the erro
   assert.equal(world.keys.length, 2);
   world.inbots = undefined;
   await seconds(70);
+  assert.equal(readError(AGENT), undefined);
+  world.arrive(MESSAGE);
+  await seconds(2);
+  assert.equal(world.rings.length, 1);
+});
+
+test("inbots hangs: an error within 11 minutes that stays, and once it works again, mail rings and the error goes", async () => {
+  world.inbots = "hangs";
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(11 * 60 + 10);
+  const error = readError(AGENT);
+  assert.match(error?.cause ?? "", /didn't answer/);
+  await seconds(5 * 60);
+  assert.deepEqual(readError(AGENT), error, "a hanging CLI counts as working");
+  assert.deepEqual(world.rings, []);
+
+  world.inbots = undefined;
+  await seconds(130);
+  assert.equal(world.rings.length, 1);
+  assert.equal(readError(AGENT), undefined);
+});
+
+test("after a CLI that hung, the error also goes without mail", async () => {
+  world.inbots = "hangs";
+  startSession("t1");
+  await seconds(12 * 60);
+  assert.notEqual(readError(AGENT), undefined);
+  world.inbots = undefined;
+  await seconds(140);
+  assert.equal(readError(AGENT), undefined);
+});
+
+test("an idle day is no error, and neither is a night's sleep", async () => {
+  startSession("t1");
+  for (let hour = 0; hour < 24; hour++) {
+    await seconds(3600);
+    assert.equal(readError(AGENT), undefined);
+  }
+  world.clock.jump(8 * 60 * MINUTE);
+  await seconds(1);
   assert.equal(readError(AGENT), undefined);
   world.arrive(MESSAGE);
   await seconds(2);

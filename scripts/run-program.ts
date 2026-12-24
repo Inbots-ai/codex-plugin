@@ -19,6 +19,8 @@ export type ProgramResult =
   // A child killed by someone else's signal has no code: it counts as 1.
   | { kind: "exited"; code: number; stdout: string; stderr: string };
 
+const FORCE_MS = 3000;
+
 export type RunOptions = {
   cwd?: string;
   // The whole environment, not additions. Keys go here, never in args.
@@ -43,13 +45,18 @@ export function runProgram(name: ProgramName, args: string[], options: RunOption
       onStdout?.(chunk);
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-    const stop = () => void child.kill();
+    let force: NodeJS.Timeout | undefined;
+    const stop = () => {
+      child.kill();
+      force = setTimeout(() => child.kill("SIGKILL"), FORCE_MS); // one that's stuck never handles the first signal
+    };
     signal?.addEventListener("abort", stop, { once: true });
     child.on("error", (error) => {
       signal?.removeEventListener("abort", stop);
       reject(error);
     });
     child.on("close", (code) => {
+      clearTimeout(force);
       signal?.removeEventListener("abort", stop);
       resolve(signal?.aborted ? { kind: "stopped", stdout, stderr } : { kind: "exited", code: code ?? 1, stdout, stderr });
     });

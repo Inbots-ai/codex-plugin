@@ -14,7 +14,9 @@ import {
 
 export const TICK_MS = 1000;
 export const CHECK_MS = 5000; // the sign of life, the folder's agent, and whether the listener is gone
-export const WAIT_S = 3600; // one `inbots agent events --wait`
+export const WAIT_S = 600; // one `inbots agent events --wait`: how long a CLI that hangs can go unnoticed
+export const RECHECK_S = 5; // the same after it hung, to see soon whether it works again
+export const ANSWER_MS = 60_000; // how much later than its wait it may answer
 export const RETRY_MS = 60_000; // after a command fails
 export const HOLD_MS = 10 * 60_000; // no second ring before the turn ends, or this long: Stop doesn't run after an interrupted turn
 export const QUEUE_LIMIT_MS = 60_000;
@@ -45,7 +47,8 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
   if (!isOurs(agent) || !(await lockThread(agent.folder))) return;
 
   // What `inbots agent events` is doing. It takes events off the disk, so nothing it prints may be lost.
-  let events: { key: string; since: number; stop: AbortController; done: Promise<void> } | undefined;
+  let events: { key: string; since: number; stop: AbortController; done: Promise<void>; checksLeft: number } | undefined;
+  let hung = false; // the last call never answered
   let eventsRetryAt = 0;
   let queueRetryAt = 0;
   let heldUntil = 0;
@@ -64,7 +67,12 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
         checkedAt = d.now();
         signOfLife(agentId, thread);
         if (!(await checkAgent())) return;
-        if (events !== undefined && d.now() - events.since >= CHECK_MS) works("events"); // still waiting
+        // Counted in checks, not by the clock: while the computer sleeps, the CLI can't answer either.
+        if (events !== undefined && --events.checksLeft <= 0) {
+          hung = true;
+          events.stop.abort();
+        }
+        if (events !== undefined && !hung && d.now() - events.since >= CHECK_MS) works("events"); // still waiting
         else showError(false);
       }
       onMark(readMark(agentId, thread));
@@ -165,17 +173,20 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
 
   function startEvents(key: string): void {
     const stop = new AbortController();
+    const wait = hung ? RECHECK_S : WAIT_S;
+    const checksLeft = (wait * 1000 + ANSWER_MS) / CHECK_MS;
     let rest = "";
     const onStdout = (chunk: string) => {
       const lines = (rest + chunk).split("\n");
       rest = lines.pop()!;
       for (const line of lines) if (line.trim() !== "") addPending(agentId, eventKind(line));
     };
-    const args = ["agent", "events", "--agent", agentId, "--wait", String(WAIT_S), "--while-pid", String(d.pid)];
+    const args = ["agent", "events", "--agent", agentId, "--wait", String(wait), "--while-pid", String(d.pid)];
     const done = d.run("inbots", args, { env: { ...d.env, INBOTS_AGENT_KEY: key }, signal: stop.signal, onStdout })
       .then((result) => {
         if (rest.trim() !== "") addPending(agentId, eventKind(rest));
-        if (result.kind === "stopped") return;
+        if (result.kind === "stopped") return events!.checksLeft <= 0 ? failed("inbots agent events didn't answer in time") : undefined;
+        hung = false;
         if (result.kind === "missing") return failed("the inbots command isn't on PATH");
         const said = firstLine(result.stderr);
         if (result.code !== 0) return failed(said ?? `inbots agent events exited with code ${result.code}`);
@@ -185,7 +196,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
       })
       .catch((error: unknown) => failed(cause(error)))
       .finally(() => (events = undefined));
-    events = { key, since: d.now(), stop, done };
+    events = { key, since: d.now(), stop, done, checksLeft };
 
     function failed(why: string): void {
       setError("events", why);
