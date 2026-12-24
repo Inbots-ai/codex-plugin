@@ -13,6 +13,7 @@ export type WaiterStatus = {
   pid: number;
   state: "running" | "not-running" | "cant-check";
   listening: boolean;
+  pluginVersion: string;
   // Its session has ended. It stops by itself after a close, and stays after Codex quits.
   leftBehind: boolean;
 };
@@ -24,6 +25,7 @@ export function listWaiters(agentId: string, now = Date.now()): WaiterStatus[] {
     pid: lock.pid,
     state: stateOf(agentId, thread, lock, now),
     listening: isMe(readListener(agentId), lock),
+    pluginVersion: lock.pluginVersion,
     leftBehind: readMark(agentId, thread)?.event === "SessionEnd",
   }));
 }

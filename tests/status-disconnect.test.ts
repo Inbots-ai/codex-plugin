@@ -8,6 +8,7 @@ import { ENTRY, addEntry } from "../scripts/mcp-entry.ts";
 import { KEY_FILE } from "../scripts/mcp-headers.mjs";
 import { readProcess, type ProcessInfo } from "../scripts/process-info.ts";
 import { refreshHelper } from "../scripts/refresh-helper.ts";
+import { pluginVersion } from "../scripts/waiter.ts";
 import { claimThreadLock, readThreadLock, signOfLife, takeListener, writeError, writeMark } from "../scripts/waiter-files.ts";
 import { AGENT, snapshot, startRunner } from "./support/command-runner.ts";
 import { FAKE_KEY, connect } from "./support/folder-layouts.ts";
@@ -31,7 +32,7 @@ function connected(name: string, agentId = AGENT.id): string {
 }
 
 const config = (folder: string) => join(folder, ".codex", "config.toml");
-const lock = (folder: string, pid = 999999) => ({ pid, startedAt: "x", folder, pluginVersion: "1" });
+const lock = (folder: string, pid = 999999) => ({ pid, startedAt: "x", folder, pluginVersion: pluginVersion() });
 const waitersDir = () => join(runner.home, ".inbots", "codex", "waiters");
 
 test("status when all is well, line by line; it changes nothing and asks Inbots exactly one thing", async () => {
@@ -92,10 +93,18 @@ test("status: each line's other texts", async () => {
   // In Codex's sandbox nothing may be called stopped only because it can't be seen.
   claimThreadLock("agent_2", "t9", lock(folder));
   utimesSync(join(waitersDir(), "agent_2.t9.lock"), 1, 1);
+  runner.server.status = 503; // no network there, so no answer from Inbots
   const sandboxed = await status(stopped, { CODEX_SANDBOX_NETWORK_DISABLED: "1" });
+  runner.server.status = undefined;
   assert.match(sandboxed, /Listener: +couldn't check from here/);
   assert.match(sandboxed, /Waiter: +couldn't check from here/);
   assert.doesNotMatch(sandboxed, /not running|stopped/);
+  // Codex sets that variable for a command it runs outside the sandbox too. An answer from Inbots shows the difference.
+  const approved = await status(stopped, { CODEX_SANDBOX_NETWORK_DISABLED: "1" });
+  assert.match(approved, /Listener: +not running\. In a terminal run: inbots listen/);
+  assert.match(approved, /Waiter: +stopped unexpectedly in thread t9\./);
+  // A sandbox can have network access.
+  assert.match(await status(stopped, { CODEX_SANDBOX: "seatbelt", CODEX_SANDBOX_NETWORK_DISABLED: "1" }), /Listener: +couldn't check from here/);
 
   writeFileSync(config(folder), "");
   assert.match(await status(), /Tools: +not loaded: the Inbots entry in \.codex\/config\.toml is missing or was changed.*\$inbots:connect agent_2/);
@@ -116,6 +125,31 @@ test("status: waiters of this folder in every state, and the last error", async 
   assert.match(out, /Waiter: +stopped unexpectedly in thread died\./);
   assert.match(out, /Waiter: +failing since 1970-01-01T00:00:00\.000Z: disk full\n/);
   assert.doesNotMatch(out, /elsewhere/);
+});
+
+test("status after a plugin update: says so while only waiters of another version run", async () => {
+  const folder = connected("updated", "agent_4");
+  const waiter = async () => (await runner.run(folder, ["status"])).out.match(/^Waiter: .*$/gm);
+  claimThreadLock("agent_4", "old", { ...lock(folder), pluginVersion: "0.0.0" });
+  takeListener("agent_4", { pid: 999999, startedAt: "x", thread: "old" });
+  const [line, ...more] = (await waiter())!;
+  assert.match(line!, /running, and wakes thread old, but it's from before the plugin's update.*restart it/);
+  assert.deepEqual(more, []);
+
+  // This version's hooks have run in the folder, so they are approved. The old session just hasn't stopped yet.
+  claimThreadLock("agent_4", "new", lock(folder, 999998));
+  takeListener("agent_4", { pid: 999998, startedAt: "x", thread: "new" });
+  assert.deepEqual((await waiter())!.sort(), ["Waiter:     running in thread old, standing by", "Waiter:     running, and wakes thread new"]);
+});
+
+test("status after Codex restarted: the waiter that listens again isn't called left behind", async () => {
+  const folder = connected("restarted", "agent_restarted");
+  claimThreadLock("agent_restarted", "t1", lock(folder));
+  writeMark("agent_restarted", "t1", "SessionEnd"); // no other hook runs until the next prompt
+  const waiter = async () => (await runner.run(folder, ["status"])).out.match(/^Waiter: .*$/gm);
+  assert.match((await waiter())!.join(), /left behind by a closed session/);
+  takeListener("agent_restarted", { pid: 999999, startedAt: "x", thread: "t1" });
+  assert.deepEqual(await waiter(), ["Waiter:     running since Codex restarted or quit, and wakes thread t1 if it's still open"]);
 });
 
 test("status in a folder that isn't connected", async () => {

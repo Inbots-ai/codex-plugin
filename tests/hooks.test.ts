@@ -8,6 +8,7 @@ import { after, afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { KEY_FILE } from "../scripts/mcp-headers.mjs";
 import { isOneShot } from "../scripts/start-waiter.ts";
+import { pluginVersion } from "../scripts/waiter.ts";
 import { listWaiters, stopWaiters } from "../scripts/waiters.ts";
 import { claimThreadLock, lockedThreads, readError, readListener, readMark, writeMark } from "../scripts/waiter-files.ts";
 import { FAKE_KEY, connect, tempDir } from "./support/folder-layouts.ts";
@@ -61,7 +62,7 @@ test("SessionStart prints the message, leaves a mark and starts one waiter that 
   assert.ok(readFileSync(join(base, "home", ".inbots", "codex", "mcp-headers.mjs")).length > 0, "the headers helper is refreshed");
   const [waiter, ...others] = listWaiters("agent1");
   assert.deepEqual(others, []);
-  assert.deepEqual(waiter, { thread: "t1", folder: project, pid: waiter?.pid, state: "running", listening: true, leftBehind: false });
+  assert.deepEqual(waiter, { thread: "t1", folder: project, pid: waiter?.pid, state: "running", listening: true, pluginVersion: pluginVersion(), leftBehind: false });
 
   hook("session-start", "t1", { source: "compact" });
   hook("turn-ended", "t1");

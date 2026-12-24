@@ -10,6 +10,7 @@ import { findLeftovers } from "./leftovers.ts";
 import { ENTRY } from "./mcp-entry.ts";
 import { helperIsCurrent } from "./refresh-helper.ts";
 import { readError, readPending } from "./waiter-files.ts";
+import { pluginVersion } from "./waiter.ts";
 import { listWaiters, type WaiterStatus } from "./waiters.ts";
 
 const OLDEST_CODEX = "0.180.0"; // the version CI tests
@@ -29,6 +30,7 @@ export function main(args: string[]): Promise<number> {
       cliVersion(),
       programVersion("codex", OLDEST_CODEX),
     ]);
+    const sandboxed = inSandbox(key !== "unknown");
     const left = findLeftovers(folder); // may be nearer than the connected folder
     const lines: [string, string][] = [
       ["Folder", agent.folder],
@@ -36,9 +38,9 @@ export function main(args: string[]): Promise<number> {
       ["Agent", agentLine(agentId, state)],
       ["Key", KEY_LINES[key](agentId)],
       ["Tools", agent.kind === "no-mcp-entry" ? `not loaded: the Inbots entry in .codex/config.toml is missing or was changed. Remove what is left of it, then type $inbots:connect ${agentId}.` : toolsLine(loaded)],
-      ["Listener", listenerLine(state)],
+      ["Listener", listenerLine(state, sandboxed)],
       ["Waiting", waitingLine(agentId, state)],
-      ...waiterLines(agentId, agent.folder),
+      ...waiterLines(agentId, agent.folder, sandboxed),
       ["Inbots CLI", cliLine(cli)],
       ["Codex", codexLine(codex)],
       ...(helperIsCurrent() ? [] : [["Helper", "an older copy is in use, or none. It's replaced at the next session's first prompt."] as [string, string]]),
@@ -96,13 +98,15 @@ function toolsLine(loaded: boolean | undefined): string {
   return loaded ? "Codex loads them in this folder" : "not loaded. Start Codex in this folder and trust it.";
 }
 
-const inSandbox = () => Boolean(process.env.CODEX_SANDBOX || process.env.CODEX_SANDBOX_NETWORK_DISABLED);
+// Codex sets the second variable for commands it runs outside the sandbox too. If Inbots answered, there is network, so
+// it isn't true there. The first, only on macOS, is right, also for a sandbox with network access.
+const inSandbox = (online: boolean) => Boolean(process.env.CODEX_SANDBOX || (process.env.CODEX_SANDBOX_NETWORK_DISABLED && !online));
 
-function listenerLine(state: AgentState): string {
+function listenerLine(state: AgentState, sandboxed: boolean): string {
   if (state.kind === "not-set-up") return `${NO_CHECK}: the agent isn't set up on this computer`;
   if (state.kind !== "ok") return state.kind === "unreadable" ? `${NO_CHECK}: ${state.why}` : NO_CHECK;
   if (state.listener) return "running";
-  return inSandbox() ? `${NO_CHECK} from here. Run status in a terminal.` : "not running. In a terminal run: inbots listen --url <your public URL>";
+  return sandboxed ? `${NO_CHECK} from here. Run status in a terminal.` : "not running. In a terminal run: inbots listen --url <your public URL>";
 }
 
 function waitingLine(agentId: string, state: AgentState): string {
@@ -111,20 +115,27 @@ function waitingLine(agentId: string, state: AgentState): string {
   return `${count} event${count === 1 ? "" : "s"} on this computer`;
 }
 
-function waiterLines(agentId: string, folder: string): [string, string][] {
-  const lines = listWaiters(agentId).filter((waiter) => waiter.folder === folder).map(waiterLine);
+function waiterLines(agentId: string, folder: string, sandboxed: boolean): [string, string][] {
+  const waiters = listWaiters(agentId).filter((waiter) => waiter.folder === folder);
+  // The first hook of a new version replaces the session's waiter. If none has, Codex may be refusing the new hooks:
+  // after an update it doesn't run them until the user approves them, which an open session doesn't offer.
+  const updated = waiters.length > 0 && !waiters.some((waiter) => waiter.pluginVersion === pluginVersion());
+  const lines = waiters.map((waiter) => waiterLine(waiter, updated, sandboxed));
   if (lines.length === 0) lines.push("not running. Send a prompt in Codex to start it. If it stays like this, type /hooks and approve the Inbots hooks.");
   const error = readError(agentId);
   if (error !== undefined) lines.push(`failing since ${error.since}: ${error.cause}`);
   return lines.map((line) => ["Waiter", line]);
 }
 
-function waiterLine({ thread, pid, state, listening, leftBehind }: WaiterStatus): string {
+function waiterLine({ thread, pid, state, listening, leftBehind }: WaiterStatus, updated: boolean, sandboxed: boolean): string {
   // The sandbox can hide a running process completely.
-  if (state === "cant-check" || (state === "not-running" && inSandbox())) return `${NO_CHECK} from here. Run status in a terminal.`;
+  if (state === "cant-check" || (state === "not-running" && sandboxed)) return `${NO_CHECK} from here. Run status in a terminal.`;
   if (state === "not-running") return `stopped unexpectedly in thread ${thread}. Send a prompt there to start it again.`;
-  if (leftBehind) return `left behind by a closed session (process ${pid}). It stops when a new session takes over, or when you disconnect.`;
-  return listening ? `running, and wakes thread ${thread}` : `running in thread ${thread}, standing by`;
+  if (leftBehind && !listening) return `left behind by a closed session (process ${pid}). It stops when a new session takes over, or when you disconnect.`;
+  // It listens although its session ended: Codex restarted or quit. After a restart no hook runs until the next prompt.
+  const running = leftBehind ? `running since Codex restarted or quit, and wakes thread ${thread} if it's still open`
+    : listening ? `running, and wakes thread ${thread}` : `running in thread ${thread}, standing by`;
+  return updated ? `${running}, but it's from before the plugin's update, and new mail can come late. If Codex says "hook approval required", restart it and choose "Trust all and continue".` : running;
 }
 
 const cliLine = (version: Version) => cliProblem(version) ?? (version.kind === "ok" ? version.version : NO_CHECK);
