@@ -136,7 +136,7 @@ async function prompt(threadId: string, text: string): Promise<void> {
 
 async function until(what: string, check: () => boolean, ms = 30_000): Promise<void> {
   for (const end = Date.now() + ms; !check(); await new Promise((resolve) => setTimeout(resolve, 100))) {
-    assert.ok(Date.now() < end, `not in ${ms / 1000} s: ${what}. Waiters: ${JSON.stringify(listWaiters(AGENT))}, error: ${JSON.stringify(readError(AGENT))}, server: ${server.log().slice(-2000)}`);
+    assert.ok(Date.now() < end, `not in ${ms / 1000} s: ${what}. Waiters: ${JSON.stringify(listWaiters(AGENT).map((waiter) => ({ ...waiter, mark: readMark(AGENT, waiter.thread) })))}, error: ${JSON.stringify(readError(AGENT))}, server: ${server.log().slice(-2000)}`);
   }
 }
 

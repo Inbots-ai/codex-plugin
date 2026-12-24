@@ -413,6 +413,20 @@ test("the session is closed: no ring, another session listens, and it exits afte
   assert.equal(readThreadLock(AGENT, "t1"), undefined);
 });
 
+test("Codex restarted, but SessionEnd couldn't look up its server in time: the last hook's server decides", async () => {
+  const waiter = startSession("t1");
+  writeMark(AGENT, "t1", "Stop", { server });
+  await seconds(2);
+  writeMark(AGENT, "t1", "SessionEnd");
+  await seconds(60);
+  assert.equal(readListener(AGENT), undefined, "closed, as far as anyone knows");
+  world.alive.delete(1);
+  await seconds(25);
+  world.arrive(MESSAGE);
+  await seconds(2);
+  assert.deepEqual([world.rings.length, waiter.exited], [1, false]);
+});
+
 test("SessionEnd without a server counts as closed", async () => {
   const closed = startSession("t1");
   writeMark(AGENT, "t1", "SessionEnd");
