@@ -28,13 +28,8 @@ const age = (thread: string, seconds: number) => {
   const at = new Date(Date.now() - seconds * 1000);
   utimesSync(join(home, ".inbots", "codex", "waiters", `a.${thread}.lock`), at, at);
 };
-const isAlive = (pid: number) => {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-};
+// Not kill(pid, 0): on Linux that still finds a child that has ended until Node collects it.
+const isAlive = (pid: number) => readProcess(pid, 30000) !== "gone";
 
 test("listWaiters: a recent sign of life is enough; otherwise the process decides", { timeout: 60000 }, () => {
   const pid = standIn("t1", "/p");
