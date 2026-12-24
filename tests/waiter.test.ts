@@ -6,7 +6,7 @@ import type { FolderAgent } from "../scripts/folder-agent.ts";
 import type { Reading } from "../scripts/process-info.ts";
 import type { ProgramResult, RunOptions } from "../scripts/run-program.ts";
 import { notice, runWaiter } from "../scripts/waiter.ts";
-import { addPending, claimThreadLock, readError, readListener, readMark, readPending, readThreadLock, takeListener, writeMark } from "../scripts/waiter-files.ts";
+import { addPending, claimThreadLock, readError, readListener, readMark, readPending, readThreadLock, takeListener, writeError, writeMark } from "../scripts/waiter-files.ts";
 import { fakeClock } from "./support/clock.ts";
 import { FAKE_KEY, tempDir } from "./support/folder-layouts.ts";
 import { useHome } from "./support/home.ts";
@@ -242,6 +242,51 @@ test("events that couldn't be marked delivered still ring, and the reason stays"
   assert.match(readError(AGENT)!.cause, /rejected/);
 });
 
+for (const [name, works] of [["rings", () => world.arrive(MESSAGE)], ["waits for mail", () => {}]] as const) {
+  test(`an error that a killed waiter or a failed start left behind goes when a waiter ${name}`, async () => {
+    for (const by of [undefined, { pid: 50, startedAt: "dead" }]) {
+      writeError(AGENT, "old", new Date(0), by);
+      startSession("t1");
+      works();
+      await seconds(name === "rings" ? 2 : 12);
+      assert.equal(readError(AGENT), undefined);
+      await world.stopAll();
+    }
+  });
+}
+
+test("the error of another live waiter stays, and this waiter's own shows after it", async () => {
+  world.alive.set(50, "alive");
+  writeError(AGENT, "theirs", new Date(0), { pid: 50, startedAt: "alive" });
+  const waiter = startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(20);
+  assert.equal(world.rings.length, 1);
+  assert.equal(readError(AGENT)?.cause, "theirs");
+  world.agent = { kind: "unreadable", path: "/project/key", why: "mine" };
+  await seconds(10);
+  assert.equal(readError(AGENT)?.cause, "theirs");
+  world.alive.delete(50);
+  await seconds(6);
+  assert.equal(readError(AGENT)?.cause, "/project/key: mine");
+  waiter.stop.abort();
+  await seconds(2);
+  assert.equal(readError(AGENT), undefined);
+});
+
+test("a waiter whose codex queue failed drops that error when another session listens", async () => {
+  world.codex = { kind: "exited", code: 1, stdout: "", stderr: "no" };
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(2);
+  assert.equal(readError(AGENT)?.cause, "no");
+  world.codex = { kind: "exited", code: 0, stdout: "", stderr: "" };
+  startSession("t2");
+  await seconds(12);
+  assert.match(texts()[0]!, /^t2: /);
+  assert.equal(readError(AGENT), undefined);
+});
+
 test("one waiter per thread: a second one leaves", async () => {
   const first = startSession("t1");
   await seconds(2);
@@ -395,6 +440,20 @@ test("Codex restarted: it listens again, rings once, and leaves later events on 
   await seconds(3);
   assert.match(texts()[1]!, /New mail: 1 task update\./);
   assert.deepEqual(readPending(AGENT), []);
+});
+
+test("Codex restarted while the computer slept: it still listens again", async () => {
+  const waiter = startSession("t1");
+  await seconds(2);
+  writeMark(AGENT, "t1", "SessionEnd", { server });
+  await seconds(2);
+  world.alive.delete(1);
+  world.clock.jump(10 * MINUTE);
+  await seconds(25);
+  assert.equal(waiter.exited, false);
+  world.arrive(MESSAGE);
+  await seconds(2);
+  assert.equal(world.rings.length, 1);
 });
 
 test("Codex quit, then reopened with one prompt: the same waiter goes on as a normal one", async () => {

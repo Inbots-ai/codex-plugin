@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { findCodex, isShell, parseProc, parsePs, parseWindows, readProcess, sameProcess, type ProcessInfo, type Reading } from "../scripts/process-info.ts";
+import { tempDir } from "./support/folder-layouts.ts";
 
 const MODULE = new URL("../scripts/process-info.ts", import.meta.url).href;
 
@@ -32,6 +35,14 @@ test("ps that can't be run says nothing about the process", { skip: process.plat
   const script = `import(${JSON.stringify(MODULE)}).then((m) => process.stdout.write(String(m.readProcess(${process.pid}))))`;
   const out = execFileSync(process.execPath, ["-e", script], { env: { PATH: fileURLToPath(new URL(".", import.meta.url)) }, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] });
   assert.equal(out, "cant-read");
+});
+
+test("a slow ps: the time limit is for the whole reading", { skip: process.platform !== "darwin" && "ps is only used on macOS" }, () => {
+  const bin = tempDir();
+  writeFileSync(join(bin, "ps"), '#!/bin/sh\nsleep 1\nexec /bin/ps "$@"\n');
+  chmodSync(join(bin, "ps"), 0o755);
+  const script = `import(${JSON.stringify(MODULE)}).then((m) => process.stdout.write(String(m.readProcess(${process.pid}, 1500))))`;
+  assert.equal(execFileSync(process.execPath, ["-e", script], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] }), "cant-read");
 });
 
 test("macOS: ps output", () => {
@@ -67,6 +78,8 @@ test("findCodex: the first process above the hook that isn't a shell, within the
   assert.equal(findCodex(9, 1000, read)?.pid, 7);
   assert.equal(findCodex(5, 1000, read), undefined);
   assert.equal(findCodex(9, 0, read), undefined);
+  processes[9] = { pid: 9, ppid: 7, startedAt: "c", name: "nu", words: [] };
+  assert.equal(findCodex(9, 1000, read, "/opt/bin/nu")?.pid, 7, "the user's own shell");
 });
 
 test("shells", () => {

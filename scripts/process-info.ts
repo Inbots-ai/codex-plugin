@@ -25,8 +25,9 @@ export function sameProcess(id: ProcessId, read: ReadProcess = readProcess): "sa
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh"]);
 const MAX_HOPS = 4;
 
-// The Codex process that ran this hook: the first one above it that isn't a shell. Undefined when it can't be read in time.
-export function findCodex(ppid: number, timeoutMs: number, read: ReadProcess = readProcess): ProcessInfo | undefined {
+// The Codex process that ran this hook: the first one above it that isn't a shell. Codex runs hooks through the user's
+// own shell, so that one counts too, whatever it is. Undefined when it can't be read in time.
+export function findCodex(ppid: number, timeoutMs: number, read: ReadProcess = readProcess, shell = process.env.SHELL ?? ""): ProcessInfo | undefined {
   const deadline = Date.now() + timeoutMs;
   let pid = ppid;
   for (let hop = 0; hop < MAX_HOPS; hop++) {
@@ -34,16 +35,19 @@ export function findCodex(ppid: number, timeoutMs: number, read: ReadProcess = r
     if (left <= 0) return undefined;
     const info = read(pid, left);
     if (typeof info === "string") return undefined;
-    if (!isShell(info.name)) return info;
+    if (!isShell(info.name) && programName(info.name) !== programName(shell)) return info;
     pid = info.ppid;
   }
   return undefined;
 }
 
 export function isShell(name: string): boolean {
-  // "/bin/zsh", "-zsh" (a login shell), "cmd.exe" → zsh, zsh, cmd
-  const base = name.trim().split(/[\\/]/).pop()!.replace(/^-/, "").replace(/\.exe$/i, "").toLowerCase();
-  return SHELLS.has(base);
+  return SHELLS.has(programName(name));
+}
+
+// "/bin/zsh", "-zsh" (a login shell), "cmd.exe" → zsh, zsh, cmd
+function programName(name: string): string {
+  return name.trim().split(/[\\/]/).pop()!.replace(/^-/, "").replace(/\.exe$/i, "").toLowerCase();
 }
 
 export const readProcess: ReadProcess = (pid, timeoutMs = 5000) => {
@@ -52,10 +56,11 @@ export const readProcess: ReadProcess = (pid, timeoutMs = 5000) => {
 };
 
 function readPs(pid: number, timeoutMs: number): Reading {
+  const deadline = Date.now() + timeoutMs; // for both calls
   const ps = (...columns: string[]) =>
     execFileSync("ps", ["-ww", ...columns.flatMap((column) => ["-o", `${column}=`]), "-p", String(pid)], {
       encoding: "utf8",
-      timeout: timeoutMs,
+      timeout: Math.max(1, deadline - Date.now()), // 0 would be no limit
       stdio: ["ignore", "pipe", "ignore"],
       // The start time is printed in the caller's time zone and language.
       env: { ...process.env, TZ: "UTC", LC_ALL: "C" },

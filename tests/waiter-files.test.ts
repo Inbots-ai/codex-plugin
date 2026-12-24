@@ -88,10 +88,11 @@ test("pending events: counted by kind, removed one by one", () => {
   assert.deepEqual(readPending("a").map(({ kind }) => kind), ["message"]);
 });
 
-test("the error: one line with its time; clearing it twice is fine", () => {
+test("the error: one line with its time and its waiter; clearing it twice is fine", () => {
   writeError("a", "first\nsecond  line", new Date(0));
   assert.deepEqual(readError("a"), { since: "1970-01-01T00:00:00.000Z", cause: "first second line" });
-  assert.equal(readFileSync(join(dir, "a.error"), "utf8").split("\n").length, 2);
+  writeError("a", "x", new Date(0), { pid: 5, startedAt: "y" });
+  assert.deepEqual(readError("a")?.by, { pid: 5, startedAt: "y" });
   clearError("a");
   clearError("a");
   assert.equal(readError("a"), undefined);

@@ -9,12 +9,14 @@ export function fakeClock() {
   return {
     now: () => now,
     sleep: (ms: number) => new Promise<void>((resolve) => timers.push({ at: now + ms, wake: resolve })),
+    // The computer sleeps: time passes, and nothing runs.
+    jump: (ms: number) => void (now += ms),
     async advance(ms: number) {
       const end = now + ms;
       for (await settle(); ; await settle()) {
         const at = Math.min(...timers.map((timer) => timer.at));
         if (at > end) break;
-        now = at;
+        now = Math.max(now, at);
         const due = timers.filter((timer) => timer.at === at);
         timers = timers.filter((timer) => timer.at !== at);
         for (const { wake } of due) wake();

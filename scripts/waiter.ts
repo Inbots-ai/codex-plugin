@@ -8,7 +8,7 @@ import { readFolderAgent, type FolderAgent } from "./folder-agent.ts";
 import { readProcess, sameProcess, type ProcessId, type ReadProcess } from "./process-info.ts";
 import { runProgram } from "./run-program.ts";
 import {
-  addPending, claimListener, claimThreadLock, clearError, isMe, isSafeId, readListener, readMark, readPending, releaseListener,
+  addPending, claimListener, claimThreadLock, clearError, isMe, isSafeId, readError, readListener, readMark, readPending, releaseListener,
   releaseThreadLock, removeMark, removePending, signOfLife, takeListener, writeError, type EventKind, type Mark, type Pending,
 } from "./waiter-files.ts";
 
@@ -55,7 +55,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
   let lastStart = readMark(agentId, thread)?.start;
   let ended: { since: number; server?: ProcessId; goneAt?: number; rungFor?: Pending[] } | undefined;
   let checkedAt = -Infinity;
-  const errors = new Map<string, string>();
+  const errors = new Map<"agent" | "events" | "delivery" | "queue", { why: string; since: Date }>();
 
   try {
     while (!d.stop.aborted) {
@@ -64,7 +64,8 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
         checkedAt = d.now();
         signOfLife(agentId, thread);
         if (!(await checkAgent())) return;
-        if (events !== undefined && d.now() - events.since >= CHECK_MS) setError("events", undefined); // still waiting: it works
+        if (events !== undefined && d.now() - events.since >= CHECK_MS) works("events"); // still waiting
+        else showError(false);
       }
       onMark(readMark(agentId, thread));
       if (ended !== undefined ? await sessionIsOver(ended, checks) : false) return;
@@ -73,14 +74,18 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
         // After the one notice of an ended session, events stay on disk for the next one.
         if (events === undefined && ended?.rungFor === undefined && d.now() >= eventsRetryAt) startEvents(agent.key);
         await ring();
-      } else await stopEvents();
+      } else {
+        await stopEvents();
+        for (const source of ["events", "delivery", "queue"] as const) setError(source, undefined); // the listener's concern
+      }
       await d.sleep(TICK_MS);
     }
   } finally {
     await stopEvents();
     releaseListener(agentId, me);
     removeMark(agentId, thread);
-    if (errors.size > 0) clearError(agentId);
+    errors.clear();
+    showError(false);
     releaseThreadLock(agentId, thread, me);
   }
 
@@ -138,8 +143,9 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
   // hook is gone, the session is loaded again without any hook running, and we are all it has. True: we can exit.
   async function sessionIsOver(end: NonNullable<typeof ended>, checks: boolean): Promise<boolean> {
     if (end.goneAt === undefined) {
-      if (checks && end.server !== undefined && ["gone", "other"].includes(sameProcess(end.server, d.read))) end.goneAt = d.now();
-      return d.now() - end.since >= CLOSE_MS;
+      const over = d.now() - end.since >= CLOSE_MS;
+      if (!(checks || over) || end.server === undefined || !["gone", "other"].includes(sameProcess(end.server, d.read))) return over;
+      end.goneAt = d.now(); // however late: the computer may have slept
     }
     if (d.now() - end.goneAt < GIVE_WAY_MS || agent.kind !== "ok" || isListener()) return false;
     return claimListener(agentId, { ...me, thread }, d.read) !== undefined;
@@ -172,7 +178,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
         if (result.kind === "missing") return failed("the inbots command isn't on PATH");
         const said = firstLine(result.stderr);
         if (result.code !== 0) return failed(said ?? `inbots agent events exited with code ${result.code}`);
-        setError("events", undefined);
+        works("events");
         // It took events but couldn't mark them delivered. That stays until it can.
         if (result.stdout.trim() !== "") setError("delivery", said);
       })
@@ -195,13 +201,14 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
     if (ended?.rungFor !== undefined || d.now() < heldUntil || d.now() < queueRetryAt) return;
     const pending = readPending(agentId);
     if (pending.length === 0) return;
-    // The folder or the listener may have changed since the last check.
+    // The folder may have changed since the last check.
     // ponytail: a takeover while codex queue runs (0.2 s) gives both sessions a notice. Harmless, so there is no lock for it.
     const now = d.readAgent(cwd);
-    if (now.kind !== "ok" || now.agentId !== agentId || !isListener()) return;
+    if (now.kind !== "ok" || now.agentId !== agentId) return;
     const why = await queueNotice(notice(pending));
-    setError("queue", why);
-    if (why !== undefined) {
+    if (why === undefined) works("queue");
+    else {
+      setError("queue", why);
       queueRetryAt = d.now() + RETRY_MS;
       return;
     }
@@ -232,14 +239,29 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
     }
   }
 
-  // The file has one line. It keeps the time of the first failure, so it's written only when the cause changes.
-  function setError(source: string, why: string | undefined): void {
-    if (errors.get(source) === why) return;
+  // Keeps the time of the first failure while the cause stays the same.
+  function setError(source: Parameters<typeof errors.get>[0], why: string | undefined): void {
+    if (errors.get(source)?.why === why) return;
     if (why === undefined) errors.delete(source);
-    else errors.set(source, why);
-    const first = [...errors.values()][0];
-    if (first === undefined) clearError(agentId);
-    else writeError(agentId, first, new Date(d.now()));
+    else errors.set(source, { why, since: new Date(d.now()) });
+    showError(false);
+  }
+
+  function works(source: "events" | "queue"): void {
+    errors.delete(source);
+    showError(true);
+  }
+
+  // The agent's waiters share one error file. The error of another live waiter stays. One whose waiter is gone, or that
+  // came from a failed start, goes when this waiter has an error of its own, or when mail works here.
+  function showError(working: boolean): void {
+    const mine = [...errors.values()][0];
+    const shown = readError(agentId);
+    const ours = isMe(shown?.by, me);
+    if (shown?.by !== undefined && !ours && ["same", "cant-read"].includes(sameProcess(shown.by, d.read))) return;
+    if (mine === undefined) {
+      if (shown !== undefined && (ours || working)) clearError(agentId);
+    } else if (!ours || shown?.since !== mine.since.toISOString()) writeError(agentId, mine.why, mine.since, me);
   }
 }
 

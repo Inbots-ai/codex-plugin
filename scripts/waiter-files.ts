@@ -160,23 +160,20 @@ export function removePending(agent: string, pending: Pending[]): void {
   for (const { file } of pending) rmSync(join(pendingDir(agent), file), { force: true });
 }
 
-// The last error: `<ISO time> <cause>`. Writing it never throws: a full disk must not stop the waiter.
+// The last error, and the waiter that has it. Writing it never throws: a full disk must not stop the waiter.
 
-export function writeError(agent: string, cause: string, now = new Date()): void {
+export function writeError(agent: string, cause: string, since = new Date(), by?: ProcessId): void {
   try {
-    writeWhole(errorPath(agent), `${now.toISOString()} ${cause.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error"}\n`);
+    writeWhole(errorPath(agent), JSON.stringify({ since: since.toISOString(), cause: cause.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error", by }));
   } catch {
     // Nowhere left to report it.
   }
 }
 
-export function readError(agent: string): { since: string; cause: string } | undefined {
-  try {
-    const match = /^(\S+) (.+)\n$/.exec(readFileSync(errorPath(agent), "utf8"));
-    return match === null ? undefined : { since: match[1]!, cause: match[2]! };
-  } catch {
-    return undefined;
-  }
+export function readError(agent: string): { since: string; cause: string; by?: ProcessId } | undefined {
+  const error = readJson(errorPath(agent));
+  if (typeof error?.since !== "string" || typeof error.cause !== "string") return undefined;
+  return { since: error.since, cause: error.cause, ...(isProcessId(error.by) && { by: error.by }) };
 }
 
 export function clearError(agent: string): void {
