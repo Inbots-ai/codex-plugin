@@ -64,6 +64,7 @@ globalThis.fetch = (url, init) => real(String(url).replace("https://mcp.inbots.c
   Object.assign(env, { HOME: home, USERPROFILE: home, FAKE_DIR: base, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` });
   for (const name of ["CODEX_HOME", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED"]) delete env[name];
 
+  // The shapes that @inbots/cli 0.1.2 prints.
   const defaults: Record<string, Answer> = {
     "inbots --version": { out: "0.1.2" },
     "inbots agent setup": { out: { agent: AGENT, webhook: "on" } },

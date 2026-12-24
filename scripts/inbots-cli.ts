@@ -4,7 +4,7 @@ import { runProgram } from "./run-program.ts";
 
 const OLDEST = "0.1.2";
 const INSTALL = `In a terminal run: npm install -g @inbots/cli@${OLDEST}`;
-export const SIGN_IN = "In a terminal run: inbots auth login";
+const SIGN_IN = "In a terminal run: inbots auth login";
 
 // `reason` is the CLI's own word, or "no-answer" when it said nothing we understand.
 export type CliAnswer = { ok: true; data: Record<string, unknown> | unknown[] } | { ok: false; reason: string; message: string };
@@ -18,8 +18,9 @@ export async function inbots(...args: string[]): Promise<CliAnswer> {
   if (result.code === 0) return { ok: true, data: answer as Record<string, unknown> | unknown[] };
   const { reason, message } = answer as Record<string, unknown>;
   if (typeof reason !== "string" || typeof message !== "string") return none;
+  const sentence = /[.!?]$/.test(message) ? message : `${message}.`; // Inbots' own words may have no full stop
   const needsSignIn = ["not_signed_in", "sign_in_unreadable", "sign_in_invalid"].includes(reason);
-  return { ok: false, reason, message: needsSignIn ? `${message} ${SIGN_IN}` : message };
+  return { ok: false, reason, message: needsSignIn ? `${sentence} ${SIGN_IN}` : sentence };
 }
 
 export type NewAgent = { id: string; name: string; workspace: string; key: string; listens: boolean };

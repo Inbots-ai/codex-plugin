@@ -83,29 +83,33 @@ test("connect without --replace-key: the warning, and nothing changed", async ()
   assert.deepEqual([snapshot(folder), runner.calls()], [was, []]);
 });
 
-// The messages of `inbots agent setup --new-key --json`, @inbots/cli 0.1.2.
+// Recorded from `inbots agent setup --new-key --json`, @inbots/cli 0.1.2, against a stand-in for the Inbots server.
 const SAVED = "It's set up here and its old key still works.";
 const WEBHOOK = "bot is saved here, but its webhook may not be on. Its key is unchanged.";
+const ODD = "with a body outside the contract). The CLI may be out of date. Update it, then try again.";
 const SIGN_IN = " In a terminal run: inbots auth login";
+const MAY_BE_SET_UP = " The agent may already be set up on this computer. Its key is unchanged.";
 const FAILURES: [step: string, reason: string, message: string, added?: string][] = [
   ["start", "not_signed_in", "You're not signed in to Inbots.", SIGN_IN],
-  ["start", "sign_in_unreadable", "Can't read your Inbots sign-in (it isn't valid JSON).", SIGN_IN],
+  ["start", "sign_in_unreadable", "Can't read your Inbots sign-in (the stored value isn't a sign-in this CLI wrote).", SIGN_IN],
   ["find", "not_found:find", "None of your workspaces has an agent with that id."],
   ["find", "archived", "bot (Lab) is archived. Restore it on the dashboard first."],
-  ["find", "unavailable", "Can't reach Inbots (timed out). Nothing was changed."],
-  ["find", "rejected", "Inbots turned down the request (HTTP 400). Nothing was changed."],
-  ["inbox", "not_saved:inbox", "Couldn't save bot on this machine (the disk is full). Nothing on Inbots changed."],
+  ["find", "unavailable", "Can't reach Inbots (GET /api/workspaces answered HTTP 503: down). Nothing was changed."],
+  ["find", "rejected", "Inbots turned down the request (HTTP 400: bad request). Nothing was changed."],
+  ["inbox", "not_saved:inbox", "Couldn't save bot on this machine (permission denied). Nothing on Inbots changed."],
   ["webhook", "not_found:webhook", "bot was removed from Inbots while it was being set up."],
   ["webhook", "refused:webhook", "Inbots refused bot's webhook (bad URL). Its key is unchanged."],
-  ["webhook", "unavailable", `Can't reach Inbots (timed out). ${WEBHOOK}`],
-  ["webhook", "rejected", `Inbots turned down the request (HTTP 400). ${WEBHOOK}`],
-  ["webhook", "not_saved:secret", "Couldn't save bot's signing secret on this machine (the disk is full). Its messages fail at the listener until it's saved.", " Its key is unchanged."],
+  ["webhook", "unavailable", `Can't reach Inbots (PUT /api/agents/:id/webhook answered HTTP 503: down). ${WEBHOOK}`],
+  ["webhook", "rejected", `Inbots turned down the request (HTTP 403: not allowed). ${WEBHOOK}`],
+  ["webhook", "malformed", `Inbots sent an answer this CLI doesn't understand (PUT /api/agents/:id/webhook answered HTTP 200 ${ODD}`, MAY_BE_SET_UP],
+  ["webhook", "not_saved:secret", "Couldn't save bot's signing secret on this machine (permission denied). Its messages fail at the listener until it's saved.", " Its key is unchanged."],
   ["key", "not_found:new_key", "bot was removed from Inbots before a new key was made."],
   ["key", "refused:new_key", `Inbots refused a new key for bot (archived). ${SAVED}`],
-  ["key", "unavailable", `Can't reach Inbots (connection refused). ${SAVED}`],
-  ["key", "rejected", `Inbots turned down the request (HTTP 400). ${SAVED}`],
-  ["any", "sign_in_invalid", "Your Inbots sign-in has expired or was revoked.", `${SIGN_IN} The agent may already be set up on this computer. Its key is unchanged.`],
-  ["any", "malformed", "Inbots sent an answer this CLI doesn't understand (no agents).", " The agent may already be set up on this computer. Its key is unchanged."],
+  ["key", "unavailable", `Can't reach Inbots (couldn't reach www.inbots.co (ECONNREFUSED)). ${SAVED}`],
+  ["key", "rejected", `Inbots turned down the request (HTTP 403: not allowed). ${SAVED}`],
+  // The CLI doesn't say at which step these two happened.
+  ["any", "sign_in_invalid", "Your Inbots sign-in has expired or was revoked.", SIGN_IN + MAY_BE_SET_UP],
+  ["any", "malformed", `Inbots sent an answer this CLI doesn't understand (GET /api/workspaces answered HTTP 200 ${ODD}`, MAY_BE_SET_UP],
 ];
 
 for (const [step, reason, message, added = ""] of FAILURES) {
@@ -134,11 +138,11 @@ test("create refused by Inbots: its message, and the folder is as it was", async
 });
 
 const HALFWAY: [name: string, args: string[], answers: Record<string, Answer>, said: RegExp, status: RegExp][] = [
-  ["connect, the CLI doesn't know whether there is a new key", CONNECT, { [SETUP]: failure("key_outcome_unknown", "Inbots may have made a new key.") }, /may have made a new key for agent agent_1, but it didn't arrive/, /A connect to agent agent_1 stopped halfway/],
+  ["connect, the CLI doesn't know whether there is a new key", CONNECT, { [SETUP]: failure("key_outcome_unknown", "Inbots may have made a new key for bot, but it didn't arrive. Its old key may have stopped working.") }, /may have made a new key for agent agent_1, but it didn't arrive/, /A connect to agent agent_1 stopped halfway/],
   ["connect, an answer without a key", CONNECT, { [SETUP]: { out: { agent: AGENT, webhook: "on" } } }, /it didn't arrive/, /A connect to agent agent_1 stopped halfway/],
   ["connect, an answer that isn't JSON and holds the key", CONNECT, { [SETUP]: { out: `key ${NEW_KEY}` } }, /it didn't arrive/, /A connect to agent agent_1 stopped halfway/],
   ["connect, killed while the CLI runs", CONNECT, { [SETUP]: { kill: "caller" } }, /^$/, /A connect to agent agent_1 stopped halfway/],
-  ["create, the CLI doesn't know whether there is an agent", CREATE, { "inbots agent create": failure("outcome_unknown", "Inbots may have created bot.") }, /Creating bot stopped halfway\. The agent may exist/, /Creating bot stopped halfway/],
+  ["create, the CLI doesn't know whether there is an agent", CREATE, { "inbots agent create": failure("outcome_unknown", "Inbots may have created bot, but its key didn't arrive. Check the dashboard: if it's there, archive it and use another name.") }, /Creating bot stopped halfway\. The agent may exist/, /Creating bot stopped halfway/],
   ["create, killed while the CLI runs", CREATE, { "inbots agent create": { kill: "caller" } }, /^$/, /Creating bot stopped halfway/],
 ];
 

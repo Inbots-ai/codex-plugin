@@ -53,7 +53,7 @@ export function startWaiter(agentId: string, { thread, cwd }: HookInput, newest:
   if (running?.pluginVersion === pluginVersion() && ["same", "cant-read"].includes(sameProcess(running))) return;
 
   const main = fileURLToPath(new URL("./main.mjs", import.meta.url));
-  const args = ["--disable-warning=ExperimentalWarning", main, "waiter", agentId, thread, cwd, newest ? "newest" : "turn-ended"];
+  const args = [main, "waiter", agentId, thread, cwd, newest ? "newest" : "turn-ended"];
   // Its own process group and no shared output: Codex waits until a hook's output closes, and ends what a hook leaves
   // in its group. The home folder, so it never keeps the project's folder in use.
   const child = spawn(process.execPath, args, { cwd: homedir(), detached: true, stdio: "ignore", windowsHide: true });
