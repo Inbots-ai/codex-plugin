@@ -131,8 +131,10 @@ function waiterLine({ thread, pid, state, listening, leftBehind }: WaiterStatus,
   // The sandbox can hide a running process completely.
   if (state === "cant-check" || (state === "not-running" && sandboxed)) return `${NO_CHECK} from here. Run status in a terminal.`;
   if (state === "not-running") return `stopped unexpectedly in thread ${thread}. Send a prompt there to start it again.`;
-  if (leftBehind) return `left behind by a closed session (process ${pid}). It stops when a new session takes over, or when you disconnect.`;
-  const running = listening ? `running, and wakes thread ${thread}` : `running in thread ${thread}, standing by`;
+  if (leftBehind && !listening) return `left behind by a closed session (process ${pid}). It stops when a new session takes over, or when you disconnect.`;
+  // It listens although its session ended: Codex restarted or quit. After a restart no hook runs until the next prompt.
+  const running = leftBehind ? `running since Codex restarted or quit, and wakes thread ${thread} if it's still open`
+    : listening ? `running, and wakes thread ${thread}` : `running in thread ${thread}, standing by`;
   return updated ? `${running}, but it's from before the plugin's update, and new mail can come late. If Codex says "hook approval required", restart it and choose "Trust all and continue".` : running;
 }
 

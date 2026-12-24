@@ -142,6 +142,16 @@ test("status after a plugin update: says so while only waiters of another versio
   assert.deepEqual((await waiter())!.sort(), ["Waiter:     running in thread old, standing by", "Waiter:     running, and wakes thread new"]);
 });
 
+test("status after Codex restarted: the waiter that listens again isn't called left behind", async () => {
+  const folder = connected("restarted", "agent_restarted");
+  claimThreadLock("agent_restarted", "t1", lock(folder));
+  writeMark("agent_restarted", "t1", "SessionEnd"); // no other hook runs until the next prompt
+  const waiter = async () => (await runner.run(folder, ["status"])).out.match(/^Waiter: .*$/gm);
+  assert.match((await waiter())!.join(), /left behind by a closed session/);
+  takeListener("agent_restarted", { pid: 999999, startedAt: "x", thread: "t1" });
+  assert.deepEqual(await waiter(), ["Waiter:     running since Codex restarted or quit, and wakes thread t1 if it's still open"]);
+});
+
 test("status in a folder that isn't connected", async () => {
   const plain = runner.project("plain", false);
   assert.deepEqual(await runner.run(plain, ["status"]), { code: 0, out: "This folder isn't connected to an Inbots agent. Type $inbots:connect, or $inbots:create for a new agent.\n" });
