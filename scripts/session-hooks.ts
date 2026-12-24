@@ -3,7 +3,7 @@
 import { readFolderAgent } from "./folder-agent.ts";
 import { findCodex } from "./process-info.ts";
 import { isOneShot, readHookInput, startWaiter } from "./start-waiter.ts";
-import { readThreadLock, writeMark } from "./waiter-files.ts";
+import { readMark, readThreadLock, writeMark } from "./waiter-files.ts";
 
 // Codex gives Stop 10 s in all, and SessionEnd 3 s.
 const STOP_LIMIT_MS = 3000;
@@ -28,9 +28,16 @@ export function sessionEnded(): void {
     if (input === undefined) return;
     const agent = readFolderAgent(input.cwd);
     if (agent.kind !== "ok" && agent.kind !== "no-mcp-entry") return;
-    if (readThreadLock(agent.agentId, input.thread) === undefined) return; // nobody to tell
+    const last = readMark(agent.agentId, input.thread);
+    if (last === undefined && readThreadLock(agent.agentId, input.thread) === undefined) return; // nobody to tell, or about to start
     const codex = findCodex(process.ppid, END_LIMIT_MS);
-    if (codex !== undefined && isOneShot(codex, input.transcript)) return; // if unsure, tell the waiter
+    if (codex !== undefined && isOneShot(codex, input.transcript)) { // if unsure, tell the waiter
+      // An earlier hook of this run that couldn't look up Codex took it for the session, and left a mark without a server.
+      // Codex runs no thread twice at a time, so the session is closed. Not with this run's process: a new one would
+      // look like a restart of Codex.
+      if (last !== undefined && last.event !== "SessionEnd" && last.server === undefined) writeMark(agent.agentId, input.thread, "SessionEnd");
+      return;
+    }
     writeMark(agent.agentId, input.thread, "SessionEnd", { server: codex });
   });
 }
