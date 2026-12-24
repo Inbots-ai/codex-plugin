@@ -48,7 +48,7 @@ function makeWorld() {
     agent: { kind: "ok", folder: FOLDER, agentId: AGENT, key: FAKE_KEY } as FolderAgent,
     inbots: undefined as ProgramResult | undefined, // what a call answers at once, instead of waiting
     codex: { kind: "exited", code: 0, stdout: "Queued", stderr: "" } as ProgramResult | "never",
-    read: (pid: number): Reading => {
+    read: (pid: number, _timeoutMs?: number): Reading => {
       const startedAt = alive.get(pid);
       return startedAt === undefined ? "gone" : { pid, startedAt, ppid: 1, name: "node", words: [] };
     },
@@ -63,7 +63,7 @@ function makeWorld() {
         sleep: clock.sleep,
         run,
         readAgent: () => w.agent,
-        read: (other: number) => w.read(other),
+        read: (other: number, timeoutMs?: number) => w.read(other, timeoutMs),
         kill: (other: number) => waitersByPid.get(other)?.abort(),
         stop: stop.signal,
       };
@@ -288,6 +288,16 @@ test("a waiter whose codex queue failed drops that error when another session li
   startSession("t2");
   await seconds(12);
   assert.match(texts()[0]!, /^t2: /);
+  assert.equal(readError(AGENT), undefined);
+});
+
+test("a computer where the first look at a process takes half a minute: the waiter still starts", async () => {
+  const read = world.read;
+  world.read = (pid, timeoutMs = 5000) => (timeoutMs < 30_000 ? "cant-read" : read(pid));
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(3);
+  assert.equal(world.rings.length, 1);
   assert.equal(readError(AGENT), undefined);
 });
 

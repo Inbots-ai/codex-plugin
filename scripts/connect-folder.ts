@@ -92,6 +92,7 @@ export async function printConnected({ folder, ignored, done, listenerLine, abov
     steps.push(
       "Type /hooks and approve the Inbots hooks. Without that, new mail can't wake Codex.",
       "Send any prompt. Codex waits for new mail from the first prompt on.",
+      'Codex may ask you before it uses an Inbots tool, such as list_task or acknowledge. New mail waits until you answer. "Always allow" settles it for that tool in this folder.',
     );
   }
   const lines = [
