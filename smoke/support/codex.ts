@@ -81,6 +81,9 @@ export async function runTurn(text: string, cwd: string, env: NodeJS.ProcessEnv,
   const send = (message: object) => app.stdin.write(`${JSON.stringify(message)}\n`);
   let log = "";
   let rest = "";
+  // Codex reports a command's end apart from its result, so with a model that answers at once the turn can end first.
+  const running = new Set<string>();
+  let turnEnded = false;
   app.stderr.setEncoding("utf8").on("data", (chunk: string) => (log += chunk));
   try {
     await new Promise<void>((resolve, reject) => {
@@ -99,10 +102,17 @@ export async function runTurn(text: string, cwd: string, env: NodeJS.ProcessEnv,
           } else if (method !== undefined && id !== undefined) {
             turn.asked++;
             send({ id, result: decision === "always allow" ? { action: "accept", content: {}, _meta: { persist: "always" } } : { decision } });
+          } else if (method === "item/started" && params.item.type === "commandExecution") {
+            running.add(params.item.id);
           } else if (method === "item/completed" && params.item.type === "commandExecution") {
+            running.delete(params.item.id);
             turn.commands.push({ status: params.item.status, exitCode: params.item.exitCode, output: (params.item.aggregatedOutput ?? "").replaceAll("\r\n", "\n") });
-          } else if (method === "turn/completed") resolve();
+          } else if (method === "turn/completed") {
+            turnEnded = true;
+            setTimeout(() => reject(new Error(`Codex never reported the end of a command: ${log.slice(-3000)}`)), 10_000).unref();
+          }
         }
+        if (turnEnded && running.size === 0) resolve();
       });
       send({ id: 1, method: "initialize", params: { clientInfo: { name: "inbots-smoke", version: "0" }, capabilities: { experimentalApi: true } } });
     });

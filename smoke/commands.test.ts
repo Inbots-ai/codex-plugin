@@ -63,6 +63,13 @@ test("the model is told about status only; the other three need the user to type
   for (const skill of ["connect", "create", "disconnect"]) assert.equal(body.includes(`inbots:${skill}`), false, skill);
 });
 
+// Much output from a command that leaves something behind makes Codex report its end after the turn's.
+test("a command that Codex reports after the turn is still in the result", { timeout: 120_000, skip: process.platform === "win32" }, async () => {
+  replies = [{ command: "sleep 1 & seq 1 2000000", outsideSandbox: true }];
+  const { commands } = await runTurn("go", project, env, "accept");
+  assert.deepEqual(commands.map(({ exitCode }) => exitCode), [0]);
+});
+
 test("a refused approval changes nothing", { timeout: 240_000 }, async () => {
   const fresh = snapshot(project);
   for (const [skill, args] of [["connect", `connect --agent ${AGENT.id} --replace-key`], ["create", "create --name bot --workspace w1"]] as const) {
