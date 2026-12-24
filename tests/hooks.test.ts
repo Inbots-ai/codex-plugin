@@ -94,7 +94,9 @@ test("SessionEnd still leaves its mark when looking up Codex hangs", { timeout: 
   execFileSync(join(bin, "ps"), { env: { FIRST_RUN: "1" }, timeout: 30000 }); // as in fake-programs.ts
   claimThreadLock("agent1", "t4", { pid: 999999, startedAt: "x", folder: project, pluginVersion: "0" });
   const started = Date.now();
+  createdBy("exec"); // even then: a waiter that isn't told would go on ringing in a closed session
   hook("session-ended", "t4", { env: { PATH: `${bin}:${env.PATH}` } });
+  createdBy("cli");
   assert.ok(Date.now() - started < 3000, "longer than Codex allows");
   const mark = readMark("agent1", "t4");
   assert.deepEqual([mark?.event, mark?.server], ["SessionEnd", undefined]);
@@ -166,5 +168,8 @@ test("isOneShot", () => {
   assert.equal(is("--no-daemon exec the plan", "cli"), false, "a prompt");
   assert.equal(is("review the code and resume", "cli"), false, "a prompt");
   assert.equal(is("exec the plan", "unreadable"), false);
-  assert.equal(isOneShot(undefined, files.exec), false, "unreadable command line");
+  // An unreadable command line: the transcript decides
+  assert.equal(isOneShot(undefined, files.exec), true);
+  assert.equal(isOneShot(undefined, files.cli), false);
+  assert.equal(isOneShot(undefined, undefined), false);
 });
