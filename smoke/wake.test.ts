@@ -109,6 +109,11 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
   await notified("a notice after the restart", 60_000);
   assert.equal(listWaiters(AGENT)[0]?.pid, waiter?.pid, "the same waiter");
 
+  // A Stop hook that still runs would start another waiter.
+  await until("the last turn ends", () => readMark(AGENT, thread.id)?.event === "Stop");
+  await server.stop();
+  await until("the session ends", () => readMark(AGENT, thread.id)?.event === "SessionEnd");
+
   assert.deepEqual(await stopWaiters(AGENT, project), []);
   assert.deepEqual(listWaiters(AGENT), []);
   assert.equal(readProcess(waiter!.pid, 30_000), "gone", "the waiter still runs");
