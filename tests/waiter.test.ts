@@ -499,6 +499,25 @@ for (const [name, first] of [["after", ["SessionEnd"]], ["without", []]] as cons
   });
 }
 
+test("Codex restarted and the terminal never came back: one ring there, and the mail also rings in the next session", async () => {
+  const old = startSession("t1");
+  writeMark(AGENT, "t1", "Stop", { server });
+  await seconds(2);
+  writeMark(AGENT, "t1", "SessionEnd", { server });
+  world.alive.delete(1);
+  world.alive.set(2, "server 2");
+  await seconds(60);
+  writeMark(AGENT, "t1", "SessionEnd", { server: { pid: 2, startedAt: "server 2" } }); // it unloads the session nobody opened
+  await seconds(30);
+  world.arrive(MESSAGE);
+  await seconds(5);
+  assert.deepEqual(world.rings.map(({ thread }) => thread), ["t1"]);
+  startSession("t2");
+  await seconds(5);
+  assert.deepEqual(world.rings.map(({ thread }) => thread), ["t1", "t2"]);
+  assert.deepEqual([readPending(AGENT), world.waiting, old.exited], [[], [], true]);
+});
+
 test("Codex restarted, then the session is closed without a prompt: no ring, and the waiter exits", async () => {
   const waiter = startSession("t1");
   writeMark(AGENT, "t1", "Stop", { server });
