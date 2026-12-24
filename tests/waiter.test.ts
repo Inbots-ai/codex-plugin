@@ -466,6 +466,54 @@ for (const [name, marks] of [["cut off a turn, so no Stop came", ["SessionEnd"]]
   });
 }
 
+// A new server opens its sessions again by itself. When the terminal reconnects, it closes that copy and opens it once
+// more, so SessionEnd also runs there, and no other hook until the next prompt.
+for (const [name, first] of [["after", ["SessionEnd"]], ["without", []]] as const) {
+  test(`Codex restarted and the terminal reconnected, ${name} a SessionEnd from the old server: mail rings without a prompt`, async () => {
+    const waiter = startSession("t1");
+    writeMark(AGENT, "t1", "Stop", { server });
+    await seconds(2);
+    for (const event of first) writeMark(AGENT, "t1", event, { server });
+    world.alive.delete(1);
+    world.alive.set(2, "server 2");
+    const next = { pid: 2, startedAt: "server 2" };
+    writeMark(AGENT, "t1", "SessionEnd", { server: next });
+    await seconds(25);
+    world.arrive(MESSAGE);
+    await seconds(2);
+    assert.equal(world.rings.length, 1);
+    writeMark(AGENT, "t1", "SessionStart", { newest: true, server: next });
+    writeMark(AGENT, "t1", "Stop", { server: next });
+    await seconds(3);
+    assert.deepEqual(readPending(AGENT), []);
+    world.arrive(TASK);
+    await seconds(2);
+    assert.equal(world.rings.length, 2);
+
+    // Closed for real.
+    writeMark(AGENT, "t1", "SessionEnd", { server: next });
+    await seconds(2);
+    world.arrive(TASK);
+    await seconds(5 * 60);
+    assert.deepEqual([world.rings.length, world.waiting.length, waiter.exited], [2, 1, true]);
+  });
+}
+
+test("Codex restarted, then the session is closed without a prompt: no ring, and the waiter exits", async () => {
+  const waiter = startSession("t1");
+  writeMark(AGENT, "t1", "Stop", { server });
+  await seconds(2);
+  world.alive.delete(1);
+  world.alive.set(2, "server 2");
+  for (let n = 0; n < 2; n++) {
+    writeMark(AGENT, "t1", "SessionEnd", { server: { pid: 2, startedAt: "server 2" } });
+    await seconds(60);
+  }
+  world.arrive(MESSAGE);
+  await seconds(5 * 60);
+  assert.deepEqual([world.rings.length, world.waiting.length, waiter.exited], [0, 1, true]);
+});
+
 test("Codex restarted while the computer slept: it still listens again", async () => {
   const waiter = startSession("t1");
   await seconds(2);
