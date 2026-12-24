@@ -109,7 +109,9 @@ test("inside Codex's sandbox: connect and disconnect change nothing, and status 
   const inside = async (skill: string, args: string) => {
     const { asked, commands } = await type(skill, args, { outsideSandbox: false });
     assert.equal(asked, 0);
-    return commands[0]!;
+    // What the model got. The user sees only "Command denied by sandbox" when a command fails in under 150 ms.
+    const { output } = JSON.parse(model.bodies.at(-1)!).input.at(-1) as { output: string };
+    return { exitCode: commands[0]!.exitCode, output };
   };
   const fresh = snapshot(project);
   const refused = await inside("connect", `connect --agent ${AGENT.id} --replace-key`);
