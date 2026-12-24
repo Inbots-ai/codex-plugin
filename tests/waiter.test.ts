@@ -240,6 +240,10 @@ test("events that couldn't be marked delivered still ring, and the reason stays"
   world.inbots = undefined;
   await seconds(20);
   assert.match(readError(AGENT)!.cause, /rejected/);
+  // Connected again: the reason was about the old key.
+  world.agent = { kind: "ok", folder: FOLDER, agentId: AGENT, key: "second" };
+  await seconds(6);
+  assert.equal(readError(AGENT), undefined);
 });
 
 for (const [name, works] of [["rings", () => world.arrive(MESSAGE)], ["waits for mail", () => {}]] as const) {

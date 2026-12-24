@@ -44,9 +44,10 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
 
   let agent = d.readAgent(cwd);
   if (!isOurs(agent) || !(await lockThread(agent.folder))) return;
+  let key = agent.kind === "ok" ? agent.key : undefined;
 
   // What `inbots agent events` is doing. It takes events off the disk, so nothing it prints may be lost.
-  let events: { key: string; since: number; stop: AbortController; done: Promise<void> } | undefined;
+  let events: { since: number; stop: AbortController; done: Promise<void> } | undefined;
   let eventsRetryAt = 0;
   let queueRetryAt = 0;
   let heldUntil = 0;
@@ -113,7 +114,11 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
     if (agent.kind !== "ok") {
       await stopEvents();
       releaseListener(agentId, me);
-    } else if (events !== undefined && events.key !== agent.key) await stopEvents();
+    } else if (agent.key !== key) {
+      key = agent.key;
+      await stopEvents();
+      setError("delivery", undefined); // it was about the old key
+    }
     return true;
   }
 
@@ -191,7 +196,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
       })
       .catch((error: unknown) => failed(cause(error)))
       .finally(() => (events = undefined));
-    events = { key, since: d.now(), stop, done };
+    events = { since: d.now(), stop, done };
 
     function failed(why: string): void {
       setError("events", why);
