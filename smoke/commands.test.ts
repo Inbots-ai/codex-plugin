@@ -1,10 +1,13 @@
 // The skills in real Codex. The stand-in model asks for the command that the skill names; the CLI is a fake.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { readFolderAgent } from "../scripts/folder-agent.ts";
+import { hasOtherEntry } from "../scripts/mcp-entry.ts";
 import { AGENT, NEW_KEY, snapshot, startRunner } from "../tests/support/command-runner.ts";
 import { installPrograms } from "../tests/support/fake-programs.ts";
 import { FAKE_KEY, connect } from "../tests/support/folder-layouts.ts";
@@ -103,6 +106,52 @@ test("connect, status, disconnect and create from the chat, with the user's own 
   assert.equal(readFileSync(config, "utf8"), mine);
   assert.match(await run("create", "create --name bot --workspace w1"), /^Created Inbots agent bot/);
   await run("disconnect", "disconnect");
+});
+
+test("the user allows Inbots tools for good: Codex saves that in our entry, which stays ours", { timeout: 240_000 }, async () => {
+  const tools = ["acknowledge", "send_message"].map((name) => ({ name, inputSchema: { type: "object" }, annotations: { readOnlyHint: false, destructiveHint: false } }));
+  const inbots = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const { id, method, params } = JSON.parse(body || "{}");
+    if (id === undefined) return void response.writeHead(202).end();
+    const result = method === "initialize" ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "stand-in", version: "0" } }
+      : method === "tools/list" ? { tools }
+      : { content: [{ type: "text", text: "tool ran" }] };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  });
+  await new Promise<void>((resolve) => inbots.listen(0, "127.0.0.1", resolve));
+  const [real, standIn] = ["https://mcp.inbots.co/", `http://127.0.0.1:${(inbots.address() as AddressInfo).port}/`];
+  const config = join(project, ".codex", "config.toml");
+  const [before, after] = ['[mcp_servers.mine]\nurl = "https://example.com"\nenabled = false\n', "\n[features]\n# mine\nweb_search = false\n"];
+  try {
+    mkdirSync(join(project, ".codex"), { recursive: true });
+    writeFileSync(config, before);
+    await type("connect", `connect --agent ${AGENT.id} --replace-key`);
+    writeFileSync(config, readFileSync(config, "utf8").replace(real, standIn) + after);
+    for (const { name } of tools) {
+      // Asks once, and never again.
+      for (const asked of [1, 0]) {
+        replies = [{ tool: name }];
+        assert.equal((await runTurn("go", project, env, "always allow", true)).asked, asked, name);
+        assert.ok(model.bodies.at(-1)!.includes("tool ran"));
+      }
+    }
+  } finally {
+    inbots.close();
+  }
+  const written = readFileSync(config, "utf8").replace(standIn, real);
+  writeFileSync(config, written);
+  for (const { name } of tools) assert.ok(written.includes(`[mcp_servers.inbots.tools.${name}]`), written);
+  assert.equal(hasOtherEntry(written), false, written);
+  assert.equal(readFolderAgent(project).kind, "ok", written);
+
+  const again = await type("connect", `connect --agent ${AGENT.id} --replace-key`);
+  assert.equal(again.commands[0]!.exitCode, 0, again.commands[0]!.output);
+  assert.equal(readFileSync(config, "utf8"), written, "connecting again keeps the choices");
+  await type("disconnect", "disconnect");
+  assert.equal(readFileSync(config, "utf8").trimEnd(), (before + after).trimEnd());
+  assert.match(await codex(["mcp", "list"], project, env), /^mine\s/m);
 });
 
 test("inside Codex's sandbox: connect and disconnect change nothing, and status says that it couldn't check", { timeout: 240_000, skip: process.platform !== "darwin" }, async () => {

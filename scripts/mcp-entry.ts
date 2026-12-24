@@ -8,8 +8,11 @@ http_headers_helper = '''node -e "import(require('url').pathToFileURL(require('o
 # inbots: end
 `;
 
-// Our whole lines, with either kind of line end. The user's git may change them.
-const BLOCK = new RegExp(`(?<=^|\\n)${ENTRY.trimEnd().split("\n").map((line) => RegExp.escape(line)).join("\\r?\\n")}(?:\\r?\\n|$)`);
+// Our whole lines, with either kind of line end. The user's git may change them. When the user picks "Always allow" for a
+// tool, Codex saves that as a table of its own before our last line. It can't change the server, so it may be there.
+const TOOL_CHOICES = String.raw`(?:(?:\r?\n)+\[mcp_servers\.inbots\.tools\.[^\r\n]+(?:\r?\n[^\r\n[#][^\r\n]*)*)*(?:\r?\n)*`;
+const LINES = ENTRY.trimEnd().split("\n").map((line) => RegExp.escape(line));
+const BLOCK = new RegExp(`(?<=^|\\n)${LINES.slice(0, -1).join("\\r?\\n")}${TOOL_CHOICES}\\r?\\n${LINES.at(-1)}(?:\\r?\\n|$)`);
 
 // The text around our unchanged block. Undefined when it isn't there, or when something after it adds to its table.
 function around(toml: string): { before: string; after: string } | undefined {
@@ -31,10 +34,11 @@ export function addEntry(toml: string): string {
   return toml + lead + ENTRY.replaceAll("\n", eol);
 }
 
-// Undefined when our unchanged block isn't there. Takes the empty line with it that addEntry put before the block.
+// Undefined when our unchanged block isn't there, or when more about our server stands outside it: Codex doesn't start
+// with what would be left. Takes the empty line with it that addEntry put before the block.
 export function removeEntry(toml: string): string | undefined {
   const rest = around(toml);
-  return rest && rest.before.replace(/(\n)\r?\n$/, "$1") + rest.after;
+  return rest === undefined || hasOtherEntry(toml) ? undefined : rest.before.replace(/(\n)\r?\n$/, "$1") + rest.after;
 }
 
 // True when anything outside our unchanged block may define a server named inbots, or all servers on one line. Codex
