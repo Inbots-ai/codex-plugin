@@ -125,6 +125,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
     lastMark = mark.id;
     if (mark.event === "SessionEnd") {
       ended = { since: d.now(), ...(mark.server && { server: mark.server }) };
+      heldUntil = 0; // the turn is over too, and its Stop may never come
       releaseListener(agentId, me);
       return;
     }
