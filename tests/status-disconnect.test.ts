@@ -143,7 +143,7 @@ test("disconnect: the user's settings stay, the key goes first, and only this fo
   assert.equal(code, 0);
   assert.equal(out, `Stopping the mail listener…
 Disconnected ${folder} from Inbots agent agent_4.
-The agent still exists on Inbots, and its key still works wherever else you use it.
+The agent still exists on Inbots, and its key there didn't change.
 Quit Codex and start it again here to unload the Inbots tools.
 `);
   assert.equal(readFileSync(config(folder), "utf8"), mine);

@@ -48,7 +48,7 @@ function realFolder(folder: string): string {
 // The same command for the user's own terminal.
 export function terminalCommand(...args: string[]): string {
   const main = fileURLToPath(new URL("./main.mjs", import.meta.url));
-  return ["node", "--disable-warning=ExperimentalWarning", main, ...args].map(quote).join(" ");
+  return ["node", main, ...args].map(quote).join(" ");
 }
 
 function quote(word: string): string {

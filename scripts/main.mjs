@@ -8,6 +8,8 @@ var isCommand = ["agents", "connect", "create", "status", "disconnect"].indexOf(
 if (!requireNode("the Inbots plugin")) {
   if (isCommand) process.exitCode = 1;
 } else if (isCommand) {
+  // Early versions of Node 24 warn about .ts files. The flag against it would stop an older Node before the check above.
+  process.removeAllListeners("warning");
   import("./" + what + ".ts")
     .then(function (module) { return module.main(process.argv.slice(3)); })
     .then(function (code) { process.exitCode = code; })

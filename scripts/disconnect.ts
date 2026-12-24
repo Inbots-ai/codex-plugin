@@ -42,7 +42,7 @@ export function main(args: string[]): Promise<number> {
     console.log(
       [
         connected ? `Disconnected ${folder} from Inbots agent ${connected.agentId}.` : `Removed what was left of an Inbots connection from ${folder}.`,
-        ...(connected ? ["The agent still exists on Inbots, and its key still works wherever else you use it."] : []),
+        ...(connected ? ["The agent still exists on Inbots, and its key there didn't change."] : []),
         ...notes,
         "Quit Codex and start it again here to unload the Inbots tools.",
       ].join("\n"),

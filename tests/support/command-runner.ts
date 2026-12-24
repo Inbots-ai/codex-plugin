@@ -81,7 +81,7 @@ globalThis.fetch = (url, init) => real(String(url).replace("https://mcp.inbots.c
       writeFileSync(join(base, "answers.json"), JSON.stringify({ ...defaults, ...answers }));
       writeFileSync(calls, "");
       const result = await new Promise<Result>((resolve) => {
-        execFile(process.execPath, ["--disable-warning=ExperimentalWarning", MAIN, ...args], { cwd, env: { ...env, ...extraEnv }, timeout: 60_000 }, (error, stdout, stderr) => {
+        execFile(process.execPath, [MAIN, ...args], { cwd, env: { ...env, ...extraEnv }, timeout: 60_000 }, (error, stdout, stderr) => {
           resolve({ code: error === null ? 0 : typeof error.code === "number" ? error.code : null, out: (stdout + stderr).replaceAll("\r\n", "\n") });
         });
       });

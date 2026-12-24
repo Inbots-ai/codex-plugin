@@ -7,8 +7,8 @@ Connect the session's folder to an existing Inbots agent.
 
 Run each command in a single tool call from the session's folder, outside the sandbox: `sandbox_permissions` is
 `"require_escalated"`, and `justification` is the question given with the command. `<main>` stands for
-`node --disable-warning=ExperimentalWarning "<plugin>/scripts/main.mjs"`, where `<plugin>` is the folder two levels
-above this file's folder. Quote values so that the shell leaves them as they are.
+`node "<plugin>/scripts/main.mjs"`, where `<plugin>` is the folder two levels above this file's
+folder. Quote values so that the shell leaves them as they are.
 
 - Show what the command prints as it is.
 - Never read, print or open `.codex/inbots-key.local.json`: it holds the agent's key.
