@@ -172,6 +172,20 @@ test("killed before the CLI ran, and while it wrote the marker: connecting again
   assert.equal(readFolderAgent(folder).kind, "ok");
 });
 
+test("halfway in a subfolder of a connected repo: status shows it, and disconnect there leaves the root alone", async () => {
+  const root = runner.project("halfway root");
+  connect(root, "root_agent");
+  const sub = join(root, "sub");
+  mkdirSync(sub);
+  const was = snapshot(root);
+  await runner.run(sub, CONNECT, { [SETUP]: { kill: "caller" } });
+  const { out } = await runner.run(sub, ["status"]);
+  assert.ok(out.includes(`Unfinished: in ${sub}: A connect to agent agent_1 stopped halfway.`), out);
+  assert.ok(out.includes(`Folder:     ${root}\n`), out);
+  assert.match((await runner.run(sub, ["disconnect"])).out, /Removed what was left/);
+  assert.deepEqual({ ...snapshot(root), exclude: "" }, { ...was, exclude: "" });
+});
+
 test("a failure after an earlier halfway connect keeps what that one left", async () => {
   const folder = runner.project("halfway twice");
   await runner.run(folder, CONNECT, { [SETUP]: { kill: "caller" } });

@@ -5,7 +5,7 @@ import { runCommand } from "./command.ts";
 import { codexLoadsEntry, refuseUnreadable } from "./connect-folder.ts";
 import { readFolderAgent } from "./folder-agent.ts";
 import { cliProblem, cliVersion, programVersion, type Version } from "./inbots-cli.ts";
-import { readMarker, type Marker } from "./key-file.ts";
+import type { Marker } from "./key-file.ts";
 import { findLeftovers } from "./leftovers.ts";
 import { ENTRY } from "./mcp-entry.ts";
 import { helperIsCurrent } from "./refresh-helper.ts";
@@ -29,10 +29,10 @@ export function main(args: string[]): Promise<number> {
       cliVersion(),
       programVersion("codex", OLDEST_CODEX),
     ]);
-    const marker = readMarker(agent.folder);
+    const left = findLeftovers(folder); // may be nearer than the connected folder
     const lines: [string, string][] = [
       ["Folder", agent.folder],
-      ...(marker === undefined ? [] : [["Unfinished", halfway(marker)] as [string, string]]),
+      ...(left?.marker === undefined ? [] : [["Unfinished", `in ${left.folder}: ${halfway(left.marker)}`] as [string, string]]),
       ["Agent", agentLine(agentId, state)],
       ["Key", KEY_LINES[key](agentId)],
       ["Tools", agent.kind === "no-mcp-entry" ? `not loaded: the Inbots entry in .codex/config.toml is missing or was changed. Remove what is left of it, then type $inbots:connect ${agentId}.` : toolsLine(loaded)],

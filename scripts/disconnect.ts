@@ -14,8 +14,10 @@ export function main(args: string[]): Promise<number> {
   return runCommand("disconnect", args, [], async (_flags, folder) => {
     const agent = readFolderAgent(folder);
     refuseUnreadable(agent);
-    const connected = agent.kind === "none" ? undefined : agent;
-    const target = connected?.folder ?? findLeftovers(folder)?.folder;
+    const left = findLeftovers(folder)?.folder;
+    // What a connect left here goes first, also when a folder further up is connected.
+    const connected = agent.kind === "none" || (left === folder && agent.folder !== folder) ? undefined : agent;
+    const target = connected?.folder ?? left;
     if (target === undefined) return console.log(`${folder} isn't connected to an Inbots agent.`);
     if (target !== folder) {
       throw new Refusal(
