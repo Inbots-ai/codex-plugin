@@ -23,6 +23,7 @@ export const HOLD_MS = 10 * 60_000; // no second ring before the turn ends, or t
 export const QUEUE_LIMIT_MS = 60_000;
 export const CLOSE_MS = 5 * 60_000; // the longest Codex's server takes to shut down
 export const GIVE_WAY_MS = 15_000; // after a restart, open sessions go first
+export const SELF_LIMIT_MS = 60_000; // PowerShell's first start on Windows can take over 5 s, and nobody waits for us
 export const REPLACE_MS = 15_000; // for a waiter of another plugin version to stop
 
 export type WaiterDeps = {
@@ -40,7 +41,7 @@ export type WaiterDeps = {
 export type WaiterArgs = { agentId: string; thread: string; cwd: string; newest: boolean; pluginVersion: string };
 
 export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }: WaiterArgs, d: WaiterDeps): Promise<void> {
-  const self = d.read(d.pid);
+  const self = d.read(d.pid, SELF_LIMIT_MS);
   if (typeof self === "string") return writeError(agentId, "the waiter couldn't read its own start time, so it can't run here");
   const me: ProcessId = { pid: d.pid, startedAt: self.startedAt };
 
@@ -134,7 +135,12 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
     if (mark === undefined || mark.id === lastMark) return;
     lastMark = mark.id;
     if (mark.event === "SessionEnd") {
-      ended = { since: d.now(), ...(mark.server && { server: mark.server }) };
+      const { server, before } = mark;
+      // Another server than the last hook's: Codex restarted. The new server opens its sessions by itself, and closes and
+      // opens each one again when its terminal reconnects. So this SessionEnd doesn't mean that the session is over.
+      const restarted = server !== undefined && before !== undefined && (server.pid !== before.pid || server.startedAt !== before.startedAt);
+      const by = server ?? before; // the hook has little time to look up its server; it's nearly always the last hook's
+      ended = { since: d.now(), ...(by && { server: by }), ...(restarted && { goneAt: d.now() }) };
       heldUntil = 0; // the turn is over too, and its Stop may never come
       releaseListener(agentId, me);
       return;

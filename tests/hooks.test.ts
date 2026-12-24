@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { KEY_FILE } from "../scripts/mcp-headers.mjs";
 import { isOneShot } from "../scripts/start-waiter.ts";
 import { listWaiters, stopWaiters } from "../scripts/waiters.ts";
-import { claimThreadLock, lockedThreads, readListener, readMark, writeMark } from "../scripts/waiter-files.ts";
+import { claimThreadLock, lockedThreads, readError, readListener, readMark, writeMark } from "../scripts/waiter-files.ts";
 import { FAKE_KEY, connect, tempDir } from "./support/folder-layouts.ts";
 import { installPrograms } from "./support/fake-programs.ts";
 import { useHome } from "./support/home.ts";
@@ -45,7 +45,7 @@ function hook(name: string, thread: string, options: Options = {}): string {
 
 async function until(what: string, check: () => boolean): Promise<void> {
   for (const end = Date.now() + 20000; !check(); await new Promise((resolve) => setTimeout(resolve, 50))) {
-    assert.ok(Date.now() < end, `not in 20 s: ${what}`);
+    assert.ok(Date.now() < end, `not in 20 s: ${what}. Waiters: ${JSON.stringify(listWaiters("agent1"))}, error: ${JSON.stringify(readError("agent1"))}`);
   }
 }
 const listeningThread = () => readListener("agent1")?.thread;
@@ -72,6 +72,7 @@ test("Stop prints nothing, leaves a mark and starts a missing waiter", { timeout
   assert.equal(hook("turn-ended", "t2"), "");
   await until("the waiter listens", () => listeningThread() === "t2");
   assert.equal(readMark("agent1", "t2")?.event, "Stop");
+  if (process.platform !== "win32") assert.ok(readMark("agent1", "t2")?.server);
 });
 
 test("SessionEnd leaves a mark with the Codex process above it, and starts nothing", { timeout: 60000 }, () => {
@@ -89,11 +90,14 @@ test("SessionEnd leaves a mark with the Codex process above it, and starts nothi
 test("SessionEnd still leaves its mark when looking up Codex hangs", { timeout: 60000, skip: process.platform !== "darwin" && "only macOS runs ps" }, () => {
   const bin = join(base, "slow");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "ps"), "#!/bin/sh\nexec sleep 20\n");
+  writeFileSync(join(bin, "ps"), '#!/bin/sh\n[ -n "$FIRST_RUN" ] || exec sleep 20\n');
   chmodSync(join(bin, "ps"), 0o755);
+  execFileSync(join(bin, "ps"), { env: { FIRST_RUN: "1" }, timeout: 30000 }); // as in fake-programs.ts
   claimThreadLock("agent1", "t4", { pid: 999999, startedAt: "x", folder: project, pluginVersion: "0" });
   const started = Date.now();
+  createdBy("exec"); // even then: a waiter that isn't told would go on ringing in a closed session
   hook("session-ended", "t4", { env: { PATH: `${bin}:${env.PATH}` } });
+  createdBy("cli");
   assert.ok(Date.now() - started < 3000, "longer than Codex allows");
   const mark = readMark("agent1", "t4");
   assert.deepEqual([mark?.event, mark?.server], ["SessionEnd", undefined]);
@@ -165,5 +169,8 @@ test("isOneShot", () => {
   assert.equal(is("--no-daemon exec the plan", "cli"), false, "a prompt");
   assert.equal(is("review the code and resume", "cli"), false, "a prompt");
   assert.equal(is("exec the plan", "unreadable"), false);
-  assert.equal(isOneShot(undefined, files.exec), false, "unreadable command line");
+  // An unreadable command line: the transcript decides
+  assert.equal(isOneShot(undefined, files.exec), true);
+  assert.equal(isOneShot(undefined, files.cli), false);
+  assert.equal(isOneShot(undefined, undefined), false);
 });

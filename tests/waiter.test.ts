@@ -49,7 +49,7 @@ function makeWorld() {
     agent: { kind: "ok", folder: FOLDER, agentId: AGENT, key: FAKE_KEY } as FolderAgent,
     inbots: undefined as ProgramResult | "hangs" | "stuck" | undefined, // what a call answers at once, instead of waiting. "stuck" doesn't even end when it's stopped
     codex: { kind: "exited", code: 0, stdout: "Queued", stderr: "" } as ProgramResult | "never",
-    read: (pid: number): Reading => {
+    read: (pid: number, _timeoutMs?: number): Reading => {
       const startedAt = alive.get(pid);
       return startedAt === undefined ? "gone" : { pid, startedAt, ppid: 1, name: "node", words: [] };
     },
@@ -64,7 +64,7 @@ function makeWorld() {
         sleep: clock.sleep,
         run,
         readAgent: () => w.agent,
-        read: (other: number) => w.read(other),
+        read: (other: number, timeoutMs?: number) => w.read(other, timeoutMs),
         kill: (other: number) => waitersByPid.get(other)?.abort(),
         stop: stop.signal,
       };
@@ -396,6 +396,16 @@ test("a waiter whose codex queue failed drops that error when another session li
   assert.equal(readError(AGENT), undefined);
 });
 
+test("a computer where the first look at a process takes half a minute: the waiter still starts", async () => {
+  const read = world.read;
+  world.read = (pid, timeoutMs = 5000) => (timeoutMs < 30_000 ? "cant-read" : read(pid));
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(3);
+  assert.equal(world.rings.length, 1);
+  assert.equal(readError(AGENT), undefined);
+});
+
 test("one waiter per thread: a second one leaves", async () => {
   const first = startSession("t1");
   await seconds(2);
@@ -512,6 +522,20 @@ test("the session is closed: no ring, another session listens, and it exits afte
   assert.equal(readThreadLock(AGENT, "t1"), undefined);
 });
 
+test("Codex restarted, but SessionEnd couldn't look up its server in time: the last hook's server decides", async () => {
+  const waiter = startSession("t1");
+  writeMark(AGENT, "t1", "Stop", { server });
+  await seconds(2);
+  writeMark(AGENT, "t1", "SessionEnd");
+  await seconds(60);
+  assert.equal(readListener(AGENT), undefined, "closed, as far as anyone knows");
+  world.alive.delete(1);
+  await seconds(25);
+  world.arrive(MESSAGE);
+  await seconds(2);
+  assert.deepEqual([world.rings.length, waiter.exited], [1, false]);
+});
+
 test("SessionEnd without a server counts as closed", async () => {
   const closed = startSession("t1");
   writeMark(AGENT, "t1", "SessionEnd");
@@ -564,6 +588,73 @@ for (const [name, marks] of [["cut off a turn, so no Stop came", ["SessionEnd"]]
     assert.match(texts()[1]!, /New mail: 1 task update\./);
   });
 }
+
+// A new server opens its sessions again by itself. When the terminal reconnects, it closes that copy and opens it once
+// more, so SessionEnd also runs there, and no other hook until the next prompt.
+for (const [name, first] of [["after", ["SessionEnd"]], ["without", []]] as const) {
+  test(`Codex restarted and the terminal reconnected, ${name} a SessionEnd from the old server: mail rings without a prompt`, async () => {
+    const waiter = startSession("t1");
+    writeMark(AGENT, "t1", "Stop", { server });
+    await seconds(2);
+    for (const event of first) writeMark(AGENT, "t1", event, { server });
+    world.alive.delete(1);
+    world.alive.set(2, "server 2");
+    const next = { pid: 2, startedAt: "server 2" };
+    writeMark(AGENT, "t1", "SessionEnd", { server: next });
+    await seconds(25);
+    world.arrive(MESSAGE);
+    await seconds(2);
+    assert.equal(world.rings.length, 1);
+    writeMark(AGENT, "t1", "SessionStart", { newest: true, server: next });
+    writeMark(AGENT, "t1", "Stop", { server: next });
+    await seconds(3);
+    assert.deepEqual(readPending(AGENT), []);
+    world.arrive(TASK);
+    await seconds(2);
+    assert.equal(world.rings.length, 2);
+
+    // Closed for real.
+    writeMark(AGENT, "t1", "SessionEnd", { server: next });
+    await seconds(2);
+    world.arrive(TASK);
+    await seconds(5 * 60);
+    assert.deepEqual([world.rings.length, world.waiting.length, waiter.exited], [2, 1, true]);
+  });
+}
+
+test("Codex restarted and the terminal never came back: one ring there, and the mail also rings in the next session", async () => {
+  const old = startSession("t1");
+  writeMark(AGENT, "t1", "Stop", { server });
+  await seconds(2);
+  writeMark(AGENT, "t1", "SessionEnd", { server });
+  world.alive.delete(1);
+  world.alive.set(2, "server 2");
+  await seconds(60);
+  writeMark(AGENT, "t1", "SessionEnd", { server: { pid: 2, startedAt: "server 2" } }); // it unloads the session nobody opened
+  await seconds(30);
+  world.arrive(MESSAGE);
+  await seconds(5);
+  assert.deepEqual(world.rings.map(({ thread }) => thread), ["t1"]);
+  startSession("t2");
+  await seconds(5);
+  assert.deepEqual(world.rings.map(({ thread }) => thread), ["t1", "t2"]);
+  assert.deepEqual([readPending(AGENT), world.waiting, old.exited], [[], [], true]);
+});
+
+test("Codex restarted, then the session is closed without a prompt: no ring, and the waiter exits", async () => {
+  const waiter = startSession("t1");
+  writeMark(AGENT, "t1", "Stop", { server });
+  await seconds(2);
+  world.alive.delete(1);
+  world.alive.set(2, "server 2");
+  for (let n = 0; n < 2; n++) {
+    writeMark(AGENT, "t1", "SessionEnd", { server: { pid: 2, startedAt: "server 2" } });
+    await seconds(60);
+  }
+  world.arrive(MESSAGE);
+  await seconds(5 * 60);
+  assert.deepEqual([world.rings.length, world.waiting.length, waiter.exited], [0, 1, true]);
+});
 
 test("Codex restarted while the computer slept: it still listens again", async () => {
   const waiter = startSession("t1");
