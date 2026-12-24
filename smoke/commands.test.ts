@@ -1,7 +1,7 @@
 // The skills in real Codex. The stand-in model asks for the command that the skill names; the CLI is a fake.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { readFolderAgent } from "../scripts/folder-agent.ts";
@@ -22,7 +22,6 @@ before(async () => {
   model = await startModel(() => replies.shift() ?? { say: "done" });
   project = runner.project("project");
   env = { ...runner.env, CODEX_HOME: join(runner.home, ".codex") };
-  if (process.platform !== "win32") env.PATH += `${delimiter}/usr/local/bin`; // git, on some machines
   // Codex runs commands in the user's login shell. Some systems put their own folders first there, as macOS does, and
   // the user's own start file, which Codex reads too, puts Node back.
   for (const file of [".zshrc", ".bashrc", ".bash_profile"]) writeFileSync(join(runner.home, file), `export PATH='${env.PATH}'\n`);

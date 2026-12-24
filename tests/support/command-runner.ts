@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join, relative } from "node:path";
+import { delimiter, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { installPrograms } from "./fake-programs.ts";
 import { FAKE_KEY, tempDir } from "./folder-layouts.ts";
@@ -40,6 +40,11 @@ export async function startRunner() {
   const home = join(base, "home");
   mkdirSync(home);
   const env = installPrograms(join(base, "bin"), { inbots: FAKE.replace("NAME", '"inbots"'), codex: FAKE.replace("NAME", '"codex"') });
+
+  // git, from wherever this computer has it.
+  const pathName = process.platform === "win32" ? "Path" : "PATH";
+  const git = (process.env.PATH ?? "").split(delimiter).find((dir) => ["git", "git.exe"].some((name) => existsSync(join(dir, name))));
+  env[pathName] += delimiter + git;
 
   // The key check goes to the stand-in instead of the real server.
   const server = { accepts: new Set<string>(), status: undefined as number | undefined, requests: [] as string[] };
