@@ -8,6 +8,7 @@ import { after, afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { KEY_FILE } from "../scripts/mcp-headers.mjs";
 import { isOneShot } from "../scripts/start-waiter.ts";
+import { pluginVersion } from "../scripts/waiter.ts";
 import { listWaiters, stopWaiters } from "../scripts/waiters.ts";
 import { claimThreadLock, lockedThreads, readError, readListener, readMark, writeMark } from "../scripts/waiter-files.ts";
 import { FAKE_KEY, connect, tempDir } from "./support/folder-layouts.ts";
@@ -61,7 +62,7 @@ test("SessionStart prints the message, leaves a mark and starts one waiter that 
   assert.ok(readFileSync(join(base, "home", ".inbots", "codex", "mcp-headers.mjs")).length > 0, "the headers helper is refreshed");
   const [waiter, ...others] = listWaiters("agent1");
   assert.deepEqual(others, []);
-  assert.deepEqual(waiter, { thread: "t1", folder: project, pid: waiter?.pid, state: "running", listening: true, leftBehind: false });
+  assert.deepEqual(waiter, { thread: "t1", folder: project, pid: waiter?.pid, state: "running", listening: true, pluginVersion: pluginVersion(), leftBehind: false });
 
   hook("session-start", "t1", { source: "compact" });
   hook("turn-ended", "t1");
@@ -109,11 +110,29 @@ test("a one-shot run gets the message, but no waiter and no mark", { timeout: 60
   hook("turn-ended", "t5", { words: ["exec", "do it"] });
   createdBy("cli");
   claimThreadLock("agent1", "t6", { pid: 999999, startedAt: "x", folder: project, pluginVersion: "0" });
-  writeMark("agent1", "t6", "Stop");
+  writeMark("agent1", "t6", "Stop", { server: { pid: 999998, startedAt: "x" } });
   const before = readMark("agent1", "t6");
   for (const name of ["turn-ended", "session-ended"]) hook(name, "t6", { words: ["exec", "resume", "t6"] });
   assert.deepEqual(readMark("agent1", "t6"), before, "the open session's waiter isn't told anything");
   assert.deepEqual(lockedThreads("agent1"), ["t6"]);
+});
+
+test("a one-shot run of a closed session, whose first hooks couldn't look up Codex: it's closed again after the run", { timeout: 60000 }, () => {
+  const server = { pid: 999998, startedAt: "x" };
+  const resume = () => hook("session-ended", "t9", { words: ["exec", "resume", "t9"] });
+  writeMark("agent1", "t9", "SessionEnd", { server });
+  // Its waiter may still be there, or the run started one that has no lock yet.
+  for (const running of [false, true]) {
+    if (running) claimThreadLock("agent1", "t9", { pid: 999999, startedAt: "x", folder: project, pluginVersion: "0" });
+    writeMark("agent1", "t9", "Stop"); // what such a hook leaves
+    resume();
+    const mark = readMark("agent1", "t9");
+    // The run's own process would look like a restarted Codex.
+    assert.deepEqual([mark?.event, mark?.server, mark?.before], ["SessionEnd", undefined, server]);
+  }
+  const closed = readMark("agent1", "t9");
+  resume();
+  if (process.platform !== "win32") assert.deepEqual(readMark("agent1", "t9"), closed);
 });
 
 test("no agent, or input that isn't Codex's: silent, exit 0", { timeout: 60000 }, () => {

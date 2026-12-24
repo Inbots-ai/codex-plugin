@@ -38,7 +38,7 @@ test("listWaiters: a recent sign of life is enough; otherwise the process decide
   standIn("t2", "/p", "another start");
   writeMark("a", "t2", "SessionEnd");
   const state = () => Object.fromEntries(listWaiters("a").map((waiter) => [waiter.thread, waiter]));
-  assert.deepEqual(state().t1, { thread: "t1", folder: "/p", pid, state: "running", listening: true, leftBehind: false });
+  assert.deepEqual(state().t1, { thread: "t1", folder: "/p", pid, state: "running", listening: true, pluginVersion: "1", leftBehind: false });
   assert.deepEqual([state().t2?.state, state().t2?.leftBehind], ["running", true], "seen a moment ago");
   age("t2", 60);
   assert.equal(state().t2?.state, "not-running");

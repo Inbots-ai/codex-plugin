@@ -54,6 +54,13 @@ test("onStdout gets output while the program runs; stopping it keeps what it pri
   assert.deepEqual(chunks, ["event 1\n"]);
 });
 
+test("a program that ignores being stopped is ended anyway", { timeout: 20_000 }, async () => {
+  const env = install("stuck", `process.on("SIGTERM", () => {}); console.log("started"); setInterval(() => {}, 1000);`);
+  const stop = new AbortController();
+  const result = await runProgram("inbots", [], { env, signal: stop.signal, onStdout: () => stop.abort() });
+  assert.deepEqual(result, { kind: "stopped", stdout: "started\n", stderr: "" });
+});
+
 test("already stopped: the program never starts", async () => {
   const env = install("never", `console.log("started");`);
   assert.deepEqual(await runProgram("inbots", [], { env, signal: AbortSignal.abort() }), { kind: "stopped", stdout: "", stderr: "" });
