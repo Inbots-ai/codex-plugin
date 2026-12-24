@@ -8,6 +8,7 @@ import { ENTRY, addEntry } from "../scripts/mcp-entry.ts";
 import { KEY_FILE } from "../scripts/mcp-headers.mjs";
 import { readProcess, type ProcessInfo } from "../scripts/process-info.ts";
 import { refreshHelper } from "../scripts/refresh-helper.ts";
+import { pluginVersion } from "../scripts/waiter.ts";
 import { claimThreadLock, readThreadLock, signOfLife, takeListener, writeError, writeMark } from "../scripts/waiter-files.ts";
 import { AGENT, snapshot, startRunner } from "./support/command-runner.ts";
 import { FAKE_KEY, connect } from "./support/folder-layouts.ts";
@@ -31,7 +32,7 @@ function connected(name: string, agentId = AGENT.id): string {
 }
 
 const config = (folder: string) => join(folder, ".codex", "config.toml");
-const lock = (folder: string, pid = 999999) => ({ pid, startedAt: "x", folder, pluginVersion: "1" });
+const lock = (folder: string, pid = 999999) => ({ pid, startedAt: "x", folder, pluginVersion: pluginVersion() });
 const waitersDir = () => join(runner.home, ".inbots", "codex", "waiters");
 
 test("status when all is well, line by line; it changes nothing and asks Inbots exactly one thing", async () => {
@@ -116,6 +117,21 @@ test("status: waiters of this folder in every state, and the last error", async 
   assert.match(out, /Waiter: +stopped unexpectedly in thread died\./);
   assert.match(out, /Waiter: +failing since 1970-01-01T00:00:00\.000Z: disk full\n/);
   assert.doesNotMatch(out, /elsewhere/);
+});
+
+test("status after a plugin update: says so while only waiters of another version run", async () => {
+  const folder = connected("updated", "agent_4");
+  const waiter = async () => (await runner.run(folder, ["status"])).out.match(/^Waiter: .*$/gm);
+  claimThreadLock("agent_4", "old", { ...lock(folder), pluginVersion: "0.0.0" });
+  takeListener("agent_4", { pid: 999999, startedAt: "x", thread: "old" });
+  const [line, ...more] = (await waiter())!;
+  assert.match(line!, /running, and wakes thread old, but it's from before the plugin's update.*restart it/);
+  assert.deepEqual(more, []);
+
+  // This version's hooks have run in the folder, so they are approved. The old session just hasn't stopped yet.
+  claimThreadLock("agent_4", "new", lock(folder, 999998));
+  takeListener("agent_4", { pid: 999998, startedAt: "x", thread: "new" });
+  assert.deepEqual((await waiter())!.sort(), ["Waiter:     running in thread old, standing by", "Waiter:     running, and wakes thread new"]);
 });
 
 test("status in a folder that isn't connected", async () => {
