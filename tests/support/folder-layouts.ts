@@ -1,7 +1,7 @@
 // Every folder layout that decides whether Codex loads a project's .codex/config.toml. The unit tests check our
 // answer for each; the smoke test checks that Codex itself agrees with `codexLoads`.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENTRY } from "../../scripts/mcp-entry.ts";
@@ -17,9 +17,12 @@ export type Layout = {
   answer: { ok: string } | { none: true; connectedAbove?: string };
 };
 
+// Removed when the test file ends, also when it crashes before its first test.
 export function tempDir(): string {
   // Real path: macOS's temp folder is a link, and Windows may give a short name. The space is on purpose.
-  return realpathSync.native(mkdtempSync(join(tmpdir(), "inbots codex-")));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "inbots codex-")));
+  process.on("exit", () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  return dir;
 }
 
 export function connect(folder: string, agentId = "test_agent", key = FAKE_KEY): void {

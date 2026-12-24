@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { refreshHelper } from "../scripts/refresh-helper.ts";
@@ -10,10 +10,7 @@ import { useHome } from "./support/home.ts";
 const home = tempDir();
 let restore: () => void;
 before(() => (restore = useHome(home)));
-after(() => {
-  restore();
-  rmSync(home, { recursive: true, force: true });
-});
+after(() => restore());
 
 test("it creates the copy, leaves an equal one alone, and replaces an old one", () => {
   const copy = join(home, ".inbots", "codex", "mcp-headers.mjs");

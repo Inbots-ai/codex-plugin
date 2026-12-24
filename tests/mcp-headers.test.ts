@@ -2,7 +2,7 @@
 // from the copy in the home folder.
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { readFolderAgent } from "../scripts/folder-agent.ts";
@@ -21,10 +21,7 @@ before(() => {
   restore = useHome(home);
   refreshHelper();
 });
-after(() => {
-  restore();
-  rmSync(base, { recursive: true, force: true });
-});
+after(() => restore());
 
 const helper = (cwd: string) => JSON.parse(execSync(LINE, { cwd, encoding: "utf8" }));
 

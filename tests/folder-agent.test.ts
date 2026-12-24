@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { readFolderAgent } from "../scripts/folder-agent.ts";
 import { ENTRY } from "../scripts/mcp-entry.ts";
 import { KEY_FILE } from "../scripts/mcp-headers.mjs";
 import { FAKE_KEY, connect, makeLayouts, tempDir } from "./support/folder-layouts.ts";
 
 const base = tempDir();
-after(() => rmSync(base, { recursive: true, force: true }));
 
 for (const { name, cwd, answer } of makeLayouts(base)) {
   test(`${name}: ${"ok" in answer ? "ok" : "none"}`, () => {

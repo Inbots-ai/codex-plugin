@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { runProgram } from "../scripts/run-program.ts";
 import { tempDir } from "./support/folder-layouts.ts";
 
 const base = tempDir();
-after(() => rmSync(base, { recursive: true, force: true }));
 
 // Installs a fake `inbots` the way npm does: a script on PATH, or on Windows a .cmd beside node_modules.
 function install(name: string, body: string): NodeJS.ProcessEnv {
@@ -38,13 +37,14 @@ test("arguments arrive unchanged, and the output and the exit code come back", a
   assert.deepEqual(result, { kind: "exited", code: 3, stdout: JSON.stringify([args, base, "yes"]), stderr: "oops\n" });
 });
 
-test("onStdout gets output while the program runs; stopping it keeps what it printed", { timeout: 20000 }, async () => {
+test("onStdout gets output while the program runs; stopping it keeps what it printed", async () => {
   const env = install("wait", `console.log("event 1"); setInterval(() => {}, 1000);`);
   const stop = new AbortController();
   const chunks: string[] = [];
   const result = await runProgram("inbots", [], {
     env,
-    signal: stop.signal,
+    // The time limit stops the program if onStdout never does, so a failure can't hang the run.
+    signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10000)]),
     onStdout: (chunk) => {
       chunks.push(chunk);
       stop.abort();

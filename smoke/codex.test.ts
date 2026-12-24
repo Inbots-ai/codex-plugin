@@ -1,7 +1,7 @@
 // Real Codex (the version `npm run tools` installs) in a fresh home, without a sign-in and without a model.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -25,10 +25,7 @@ before(() => {
   restore = useHome(home);
   process.env.CODEX_HOME = codexHome;
 });
-after(() => {
-  restore();
-  rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-});
+after(() => restore());
 
 const codex = (args: string[], cwd = base) => execFileSync(process.execPath, [CODEX, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
