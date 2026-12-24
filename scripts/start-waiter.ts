@@ -19,11 +19,11 @@ export function readHookInput(): HookInput | undefined {
 // `codex exec` and `codex review` run our hooks like an open session. With a waiter they would take the mail of the
 // session that is really open. Neither sign is enough alone: the transcript's first line keeps saying who created the
 // thread, whoever runs it now, and a prompt that starts with "exec" looks like the command.
-// An unreadable command line counts as an open session. Two prompts are still taken for a one-shot run, both only
-// without Codex's background server: one with "exec" and later "resume" in it, and one with "exec", "e" or "review" in
-// it that reopens a thread `codex exec` made.
+// When the command line can't be read in time, the transcript decides alone. Two prompts are still taken for a one-shot
+// run, both only without Codex's background server: one with "exec" and later "resume" in it, and one with "exec", "e"
+// or "review" in it that reopens a thread `codex exec` made.
 export function isOneShot(codex: Pick<ProcessInfo, "words"> | undefined, transcript: string | undefined): boolean {
-  if (codex === undefined) return false;
+  if (codex === undefined) return transcript !== undefined && createdBy(transcript) === "exec";
   const command = codex.words.findIndex((word) => ["app-server", "exec", "e", "review"].includes(word));
   if (codex.words[command] === "app-server") return false;
   if (transcript === undefined) return true; // only `codex exec --ephemeral` keeps none
