@@ -15,8 +15,8 @@ export type ThreadLock = ProcessId & { folder: string; pluginVersion: string };
 export type ListenerLock = ProcessId & { thread: string };
 // The last hook in a thread. `start` is the id of the last SessionStart that made its session the newest one; later
 // marks carry it along, so a waiter also learns of a start whose own mark was replaced a moment later.
-// `server`, for SessionEnd: the Codex process that ran the hook, if it could be read.
-export type Mark = { id: string; event: "SessionStart" | "Stop" | "SessionEnd"; start?: string; server?: ProcessId };
+// `server`: the Codex process that ran the hook, if it could be read. `before`: the one that ran the hook before it.
+export type Mark = { id: string; event: "SessionStart" | "Stop" | "SessionEnd"; start?: string; server?: ProcessId; before?: ProcessId };
 export type EventKind = "message" | "task" | "other";
 export type Pending = { file: string; kind: EventKind };
 
@@ -121,10 +121,13 @@ function claim<T extends ProcessId>(path: string, me: T, holder: () => T | undef
 
 // Marks
 
-export function writeMark(agent: string, thread: string, event: Mark["event"], more: { newest?: boolean; server?: ProcessId } = {}): void {
+export function writeMark(agent: string, thread: string, event: Mark["event"], more: { newest?: boolean; server?: ProcessId | undefined } = {}): void {
   const id = randomBytes(8).toString("hex");
-  const start = more.newest === true ? id : readMark(agent, thread)?.start;
-  writeWhole(markPath(agent, thread), JSON.stringify({ id, event, start, server: more.server } satisfies { [K in keyof Mark]: Mark[K] | undefined }));
+  const last = readMark(agent, thread);
+  // Only these two fields: a caller may pass more, such as the command line.
+  const server = more.server && { pid: more.server.pid, startedAt: more.server.startedAt };
+  const start = more.newest === true ? id : last?.start;
+  writeWhole(markPath(agent, thread), JSON.stringify({ id, event, start, server, before: last?.server ?? last?.before } satisfies { [K in keyof Mark]: Mark[K] | undefined }));
 }
 
 export function readMark(agent: string, thread: string): Mark | undefined {
@@ -135,6 +138,7 @@ export function readMark(agent: string, thread: string): Mark | undefined {
     event: mark.event as Mark["event"],
     ...(typeof mark.start === "string" && { start: mark.start }),
     ...(isProcessId(mark.server) && { server: mark.server }),
+    ...(isProcessId(mark.before) && { before: mark.before }),
   };
 }
 

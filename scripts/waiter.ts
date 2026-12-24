@@ -125,7 +125,12 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
     if (mark === undefined || mark.id === lastMark) return;
     lastMark = mark.id;
     if (mark.event === "SessionEnd") {
-      ended = { since: d.now(), ...(mark.server && { server: mark.server }) };
+      const { server, before } = mark;
+      // Another server than the last hook's: Codex restarted. The new server opens its sessions by itself, and closes and
+      // opens each one again when its terminal reconnects. So this SessionEnd doesn't mean that the session is over.
+      const restarted = server !== undefined && before !== undefined && (server.pid !== before.pid || server.startedAt !== before.startedAt);
+      const by = server ?? before; // the hook has little time to look up its server; it's nearly always the last hook's
+      ended = { since: d.now(), ...(by && { server: by }), ...(restarted && { goneAt: d.now() }) };
       heldUntil = 0; // the turn is over too, and its Stop may never come
       releaseListener(agentId, me);
       return;

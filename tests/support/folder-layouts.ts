@@ -21,8 +21,20 @@ export type Layout = {
 export function tempDir(): string {
   // Real path: macOS's temp folder is a link, and Windows may give a short name. The space is on purpose.
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "inbots codex-")));
-  process.on("exit", () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  process.on("exit", () => remove(dir));
   return dir;
+}
+
+// Windows refuses while a program that is just ending still has something open in there. rmSync's own maxRetries doesn't
+// help: on Windows it gives up at once on "permission denied", and it hardly waits between tries.
+function remove(dir: string): void {
+  for (const end = Date.now() + 20_000; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)) {
+    try {
+      return rmSync(dir, { recursive: true, force: true });
+    } catch (error) {
+      if (Date.now() >= end) throw error;
+    }
+  }
 }
 
 export function connect(folder: string, agentId = "test_agent", key = FAKE_KEY): void {
