@@ -1,0 +1,135 @@
+// main.mjs status: this folder's connection, line by line. It changes nothing. In Codex's sandbox the network and other
+// processes are hidden, so what can't be seen there is "couldn't check", never "not running".
+import { readAgentState, type AgentState } from "./agent-state.ts";
+import { runCommand } from "./command.ts";
+import { codexLoadsEntry, refuseUnreadable } from "./connect-folder.ts";
+import { readFolderAgent } from "./folder-agent.ts";
+import { cliProblem, cliVersion, programVersion, type Version } from "./inbots-cli.ts";
+import type { Marker } from "./key-file.ts";
+import { findLeftovers } from "./leftovers.ts";
+import { ENTRY } from "./mcp-entry.ts";
+import { helperIsCurrent } from "./refresh-helper.ts";
+import { readError, readPending } from "./waiter-files.ts";
+import { listWaiters, type WaiterStatus } from "./waiters.ts";
+
+const OLDEST_CODEX = "0.180.0"; // the version CI tests
+const NO_CHECK = "couldn't check";
+
+export function main(args: string[]): Promise<number> {
+  return runCommand("status", args, [], async (_flags, folder) => {
+    const agent = readFolderAgent(folder);
+    refuseUnreadable(agent);
+    if (agent.kind === "none") return console.log(notConnected(folder, agent.connectedAbove));
+
+    const { agentId } = agent;
+    const [state, key, loaded, cli, codex] = await Promise.all([
+      readAgentState(agentId, 10_000),
+      checkKey(agent.key),
+      codexLoadsEntry(folder),
+      cliVersion(),
+      programVersion("codex", OLDEST_CODEX),
+    ]);
+    const left = findLeftovers(folder); // may be nearer than the connected folder
+    const lines: [string, string][] = [
+      ["Folder", agent.folder],
+      ...(left?.marker === undefined ? [] : [["Unfinished", `in ${left.folder}: ${halfway(left.marker)}`] as [string, string]]),
+      ["Agent", agentLine(agentId, state)],
+      ["Key", KEY_LINES[key](agentId)],
+      ["Tools", agent.kind === "no-mcp-entry" ? `not loaded: the Inbots entry in .codex/config.toml is missing or was changed. Remove what is left of it, then type $inbots:connect ${agentId}.` : toolsLine(loaded)],
+      ["Listener", listenerLine(state)],
+      ["Waiting", waitingLine(agentId, state)],
+      ...waiterLines(agentId, agent.folder),
+      ["Inbots CLI", cliLine(cli)],
+      ["Codex", codexLine(codex)],
+      ...(helperIsCurrent() ? [] : [["Helper", "an older copy is in use, or none. It's replaced at the next session's first prompt."] as [string, string]]),
+    ];
+    console.log(lines.map(([name, text]) => `${`${name}:`.padEnd(12)}${text}`).join("\n"));
+  });
+}
+
+function notConnected(folder: string, above: string | undefined): string {
+  const left = findLeftovers(folder);
+  if (left?.marker !== undefined) return `${left.folder} isn't connected to an Inbots agent. ${halfway(left.marker)}`;
+  if (left !== undefined) return `${left.folder} has the Inbots server entry but no key. Type $inbots:connect, or $inbots:disconnect to remove the entry.`;
+  if (above !== undefined) return `This folder isn't connected to an Inbots agent. ${above} is, but Codex doesn't use its settings here. Open Codex in that folder, or connect this one.`;
+  return "This folder isn't connected to an Inbots agent. Type $inbots:connect, or $inbots:create for a new agent.";
+}
+
+function halfway(marker: Marker): string {
+  if (marker.doing === "connect") return `A connect to agent ${marker.agentId} stopped halfway. The agent's old key may no longer work. Type $inbots:connect ${marker.agentId} to try again.`;
+  if (marker.doing === "create") return `Creating ${marker.name} stopped halfway. The agent may exist on Inbots. Type $inbots:connect and look for it. If it isn't there, type $inbots:create again.`;
+  return "A connect stopped halfway. Type $inbots:connect, or $inbots:create for a new agent.";
+}
+
+function agentLine(agentId: string, state: AgentState): string {
+  if (state.kind === "ok") return `${state.name} (${agentId}), workspace ${state.workspace}`;
+  if (state.kind === "not-set-up") return `${agentId}, not set up on this computer, so new mail can't wake Codex. In a terminal run: inbots agent setup --agent ${agentId}`;
+  return agentId;
+}
+
+type KeyState = "works" | "rejected" | "unknown";
+const KEY_LINES: Record<KeyState, (agentId: string) => string> = {
+  works: () => "works",
+  rejected: (agentId) => `no longer works: the agent got a new key somewhere else. Type $inbots:connect ${agentId} to use it here again.`,
+  unknown: () => `${NO_CHECK} (no usable answer from Inbots)`,
+};
+
+// The first request that Codex itself sends. Inbots answers 401 only to a key it doesn't accept.
+async function checkKey(key: string): Promise<KeyState> {
+  const url = /^url = "(.*)"$/m.exec(ENTRY)![1]!;
+  const params = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "inbots-codex-plugin", version: "0" } };
+  try {
+    const { status } = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${key}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params }),
+      signal: AbortSignal.timeout(5000),
+    });
+    return status === 401 ? "rejected" : status === 200 ? "works" : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+function toolsLine(loaded: boolean | undefined): string {
+  if (loaded === undefined) return NO_CHECK;
+  return loaded ? "Codex loads them in this folder" : "not loaded. Start Codex in this folder and trust it.";
+}
+
+const inSandbox = () => Boolean(process.env.CODEX_SANDBOX || process.env.CODEX_SANDBOX_NETWORK_DISABLED);
+
+function listenerLine(state: AgentState): string {
+  if (state.kind === "not-set-up") return `${NO_CHECK}: the agent isn't set up on this computer`;
+  if (state.kind !== "ok") return state.kind === "unreadable" ? `${NO_CHECK}: ${state.why}` : NO_CHECK;
+  if (state.listener) return "running";
+  return inSandbox() ? `${NO_CHECK} from here. Run status in a terminal.` : "not running. In a terminal run: inbots listen --url <your public URL>";
+}
+
+function waitingLine(agentId: string, state: AgentState): string {
+  if (state.kind !== "ok") return NO_CHECK;
+  const count = state.waiting + readPending(agentId).length;
+  return `${count} event${count === 1 ? "" : "s"} on this computer`;
+}
+
+function waiterLines(agentId: string, folder: string): [string, string][] {
+  const lines = listWaiters(agentId).filter((waiter) => waiter.folder === folder).map(waiterLine);
+  if (lines.length === 0) lines.push("not running. Send a prompt in Codex to start it. If it stays like this, type /hooks and approve the Inbots hooks.");
+  const error = readError(agentId);
+  if (error !== undefined) lines.push(`failing since ${error.since}: ${error.cause}`);
+  return lines.map((line) => ["Waiter", line]);
+}
+
+function waiterLine({ thread, pid, state, listening, leftBehind }: WaiterStatus): string {
+  // The sandbox can hide a running process completely.
+  if (state === "cant-check" || (state === "not-running" && inSandbox())) return `${NO_CHECK} from here. Run status in a terminal.`;
+  if (state === "not-running") return `stopped unexpectedly in thread ${thread}. Send a prompt there to start it again.`;
+  if (leftBehind) return `left behind by a closed session (process ${pid}). It stops when a new session takes over, or when you disconnect.`;
+  return listening ? `running, and wakes thread ${thread}` : `running in thread ${thread}, standing by`;
+}
+
+const cliLine = (version: Version) => cliProblem(version) ?? (version.kind === "ok" ? version.version : NO_CHECK);
+
+function codexLine(version: Version): string {
+  if (version.kind === "old") return `${version.version}, older than ${OLDEST_CODEX}, the oldest the plugin is tested with`;
+  return version.kind === "ok" ? version.version : version.kind === "missing" ? "not on PATH" : NO_CHECK;
+}

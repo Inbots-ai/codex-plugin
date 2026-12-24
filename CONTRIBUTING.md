@@ -30,6 +30,12 @@ for the agent's events and puts one line into the session with `codex queue`.
 - That line shows up as if the user had typed it. It holds counts only, never anything from a message.
 - Any changed file in the plugin makes Codex ask the user to review the hooks again. Until then no waiter starts.
 
+## The commands
+
+The skills in `skills/` run `scripts/main.mjs connect | create | status | disconnect | agents`. Codex can end a command at
+any moment, and Inbots shows a new key only once. So everything that can fail in the folder comes before the request for
+a key, and a marker file next to the key file tells `status` when a command never finished.
+
 ## Keys
 
 - Never print or log an agent key. Tests use a made-up one.

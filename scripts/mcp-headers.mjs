@@ -15,19 +15,26 @@ export const KEY_FILE = join(".codex", "inbots-key.local.json");
  */
 
 /**
- * The key file of the session in `cwd`, looked for only where Codex reads .codex/config.toml: from cwd up to the
- * nearest folder with .git (a file in a worktree), or cwd alone when there is no .git. Never throws, and `why`
- * never quotes the file.
+ * `inside`: where Codex reads .codex/config.toml for a session in `cwd`, nearest first: from cwd up to the nearest
+ * folder with .git (a file in a worktree), or cwd alone when there is no .git. `above`: the folders further up.
  * ponytail: Codex's project_root_markers setting can replace .git, and we don't read it. Read it if anyone uses it.
+ * @param {string} cwd an absolute path
+ */
+export function codexFolders(cwd) {
+  const folders = [cwd];
+  for (let dir = cwd; dirname(dir) !== dir; ) folders.push((dir = dirname(dir)));
+  const root = folders.findIndex((folder) => existsSync(join(folder, ".git")));
+  const count = root === -1 ? 1 : root + 1;
+  return { inside: folders.slice(0, count), above: folders.slice(count) };
+}
+
+/**
+ * The key file of the session in `cwd`. Never throws, and `why` never quotes the file.
  * @param {string} cwd an absolute path
  * @returns {KeyFileResult}
  */
 export function readKeyFile(cwd) {
-  const folders = [cwd];
-  for (let dir = cwd; dirname(dir) !== dir; ) folders.push((dir = dirname(dir)));
-  const root = folders.findIndex((folder) => existsSync(join(folder, ".git")));
-  const inside = folders.slice(0, root === -1 ? 1 : root + 1);
-
+  const { inside, above: outside } = codexFolders(cwd);
   for (const folder of inside) {
     const path = join(folder, KEY_FILE);
     let text;
@@ -50,7 +57,7 @@ export function readKeyFile(cwd) {
     return { kind: "found", folder, agentId: data.agentId, key: data.key };
   }
 
-  const above = folders.slice(inside.length).find((folder) => existsSync(join(folder, KEY_FILE)));
+  const above = outside.find((folder) => existsSync(join(folder, KEY_FILE)));
   return above === undefined ? { kind: "none" } : { kind: "none", connectedAbove: above };
 }
 
