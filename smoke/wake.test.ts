@@ -11,6 +11,7 @@ import { delimiter, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { readProcess } from "../scripts/process-info.ts";
 import { listWaiters, stopWaiters } from "../scripts/waiters.ts";
 import { readError, readMark } from "../scripts/waiter-files.ts";
 import { installPrograms } from "../tests/support/fake-programs.ts";
@@ -66,7 +67,7 @@ trust_level = "trusted"
 });
 
 after(async () => {
-  await server?.stop();
+  await server?.stop().catch((error) => console.error(error));
   const left = await stopWaiters(AGENT, project);
   // Whatever happened above, no waiter may stay behind.
   for (const { pid } of [...left, ...listWaiters(AGENT)]) {
@@ -110,7 +111,7 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
 
   assert.deepEqual(await stopWaiters(AGENT, project), []);
   assert.deepEqual(listWaiters(AGENT), []);
-  assert.throws(() => process.kill(waiter!.pid, 0), "the waiter still runs");
+  assert.equal(readProcess(waiter!.pid, 30_000), "gone", "the waiter still runs");
   assert.equal(asked.join().includes(FAKE_KEY), false, "the model saw the key");
 });
 
@@ -145,7 +146,8 @@ type Server = { call: <T>(method: string, params: object) => Promise<T>; stop: (
 
 async function startServer(): Promise<Server> {
   const child: ChildProcess = spawn(process.execPath, [CODEX, ...OFFLINE, "app-server"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"], timeout: 230_000 });
-  const closed = new Promise<void>((resolve) => child.on("close", () => resolve()));
+  // Not "close": on Windows the waiter inherits the server's output, so that stays open as long as the waiter runs.
+  const exited = new Promise<void>((resolve) => child.on("exit", () => resolve()));
   const answers = new Map<number, (message: { result?: unknown; error?: unknown }) => void>();
   let log = "";
   let rest = "";
@@ -179,9 +181,23 @@ async function startServer(): Promise<Server> {
     log: () => log,
     stop: async () => {
       child.stdin!.end();
-      await closed;
+      let timer: NodeJS.Timeout;
+      const late = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          killTree(child);
+          reject(new Error(`the server didn't exit in 30 s; ${log.slice(-2000)}`));
+        }, 30_000);
+      });
+      await Promise.race([exited, late]).finally(() => clearTimeout(timer));
+      for (const output of [child.stdout!, child.stderr!]) output.destroy();
     },
   };
+}
+
+// codex.js starts the real program as its child. On Windows that one would live on.
+function killTree(child: ChildProcess): void {
+  if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", timeout: 10_000 });
+  else child.kill();
 }
 
 // As Codex saves it when the user reviews the plugin's hooks.
