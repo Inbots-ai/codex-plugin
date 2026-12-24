@@ -131,6 +131,16 @@ test("a key file that can't be used: SessionStart says so without quoting it", {
   assert.equal(out.includes(FAKE_KEY), false);
 });
 
+test("an older Node: SessionStart tells the session, and no hook fails", { timeout: 60000 }, () => {
+  const { hooks } = JSON.parse(readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+  // Node stops at an option it doesn't know, before main.mjs can say anything.
+  for (const [{ hooks: [hook] }] of Object.values(hooks) as [{ hooks: { command: string }[] }][]) assert.match(hook!.command, /^node "/);
+  const older = `data:text/javascript,Object.defineProperty(process,"versions",{value:{node:"20.9.0"}})`;
+  const run = (name: string) => execFileSync(process.execPath, ["--import", older, MAIN, name], { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] });
+  assert.equal(run("session-start"), "Inbots needs Node 24 or newer for the Inbots plugin; this is Node 20.9.0.\n");
+  assert.equal(run("turn-ended"), "");
+});
+
 test("isOneShot", () => {
   const files = Object.fromEntries(["exec", "cli", "vscode"].map((source) => {
     const path = join(base, `${source}.jsonl`);

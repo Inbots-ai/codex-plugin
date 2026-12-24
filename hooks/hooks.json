@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${PLUGIN_ROOT}/scripts/main.mjs\" session-start",
+            "command": "node \"${PLUGIN_ROOT}/scripts/main.mjs\" session-start",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${PLUGIN_ROOT}/scripts/main.mjs\" turn-ended",
+            "command": "node \"${PLUGIN_ROOT}/scripts/main.mjs\" turn-ended",
             "timeout": 10
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --disable-warning=ExperimentalWarning \"${PLUGIN_ROOT}/scripts/main.mjs\" session-ended",
+            "command": "node \"${PLUGIN_ROOT}/scripts/main.mjs\" session-ended",
             "timeout": 3
           }
         ]
