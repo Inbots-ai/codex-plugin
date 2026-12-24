@@ -109,6 +109,7 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
   await notified("a notice after the restart", 60_000);
   assert.equal(listWaiters(AGENT)[0]?.pid, waiter?.pid, "the same waiter");
 
+  assert.ok(ours().some((line) => line.startsWith(`${waiter?.pid} `)), "ours() finds the plugin's processes");
   // A Stop hook that still runs would start another waiter.
   await until("the last turn ends", () => readMark(AGENT, thread.id)?.event === "Stop");
   await server.stop();
@@ -117,6 +118,8 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
   assert.deepEqual(await stopWaiters(AGENT, project), []);
   assert.deepEqual(listWaiters(AGENT), []);
   assert.equal(readProcess(waiter!.pid, 30_000), "gone", "the waiter still runs");
+  // Neither may anything it started, such as `inbots agent events`.
+  await until("no process of the plugin is left", () => ours().length === 0, 30_000, () => ours().join("\n"));
   assert.equal(asked.join().includes(FAKE_KEY), false, "the model saw the key");
 });
 
@@ -134,9 +137,17 @@ async function prompt(threadId: string, text: string): Promise<void> {
   await until("the turn ends", () => asked.some((entry) => entry.endsWith(text)));
 }
 
-async function until(what: string, check: () => boolean, ms = 30_000): Promise<void> {
+// The plugin's processes, and the programs they run, as "<pid> <command>": all of them are started from the temp folder.
+function ours(): string[] {
+  const out = process.platform === "win32"
+    ? execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }'], { encoding: "utf8", timeout: 30_000, windowsHide: true, maxBuffer: 2 ** 24 })
+    : execFileSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 2 ** 24 });
+  return out.split("\n").map((line) => line.trim()).filter((line) => line.toLowerCase().includes(base.toLowerCase()));
+}
+
+async function until(what: string, check: () => boolean, ms = 30_000, more = () => ""): Promise<void> {
   for (const end = Date.now() + ms; !check(); await new Promise((resolve) => setTimeout(resolve, 100))) {
-    assert.ok(Date.now() < end, `not in ${ms / 1000} s: ${what}. Waiters: ${JSON.stringify(listWaiters(AGENT))}, error: ${JSON.stringify(readError(AGENT))}, server: ${server.log().slice(-2000)}`);
+    assert.ok(Date.now() < end, `not in ${ms / 1000} s: ${what}. Waiters: ${JSON.stringify(listWaiters(AGENT).map((waiter) => ({ ...waiter, mark: readMark(AGENT, waiter.thread) })))}, error: ${JSON.stringify(readError(AGENT))}, server: ${server.log().slice(-2000)} ${more()}`);
   }
 }
 

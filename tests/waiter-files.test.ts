@@ -74,6 +74,10 @@ test("marks: each has its own id, and later ones carry the last new start along"
   assert.notEqual(stop.id, first.id);
   writeMark("a", "t", "SessionEnd", { server: { pid: 5, startedAt: "x" } });
   assert.deepEqual(readMark("a", "t")?.server, { pid: 5, startedAt: "x" });
+  // Each mark remembers the last server before it that could be read.
+  writeMark("a", "t", "Stop");
+  writeMark("a", "t", "SessionEnd", { server: { pid: 6, startedAt: "y" } });
+  assert.deepEqual([readMark("a", "t")?.server?.pid, readMark("a", "t")?.before?.pid], [6, 5]);
   writeFileSync(join(dir, "a.t.mark"), '{"id":"1","event":"Other"}');
   assert.equal(readMark("a", "t"), undefined);
 });

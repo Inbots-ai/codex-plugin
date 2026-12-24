@@ -22,10 +22,11 @@ export async function main(): Promise<void> {
     } catch {
       // The copy that is there keeps working.
     }
-    const oneShot = isOneShot(findCodex(process.ppid, LIMIT_MS), input.transcript);
+    const codex = findCodex(process.ppid, LIMIT_MS);
+    const oneShot = isOneShot(codex, input.transcript);
     if (!oneShot) {
       const newest = input.source !== "compact";
-      writeMark(agent.agentId, input.thread, "SessionStart", { newest });
+      writeMark(agent.agentId, input.thread, "SessionStart", { newest, server: codex });
       startWaiter(agent.agentId, input, newest);
     }
     const state = await readAgentState(agent.agentId, LIMIT_MS);

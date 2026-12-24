@@ -73,6 +73,7 @@ test("Stop prints nothing, leaves a mark and starts a missing waiter", { timeout
   assert.equal(hook("turn-ended", "t2"), "");
   await until("the waiter listens", () => listeningThread() === "t2");
   assert.equal(readMark("agent1", "t2")?.event, "Stop");
+  if (process.platform !== "win32") assert.ok(readMark("agent1", "t2")?.server);
 });
 
 test("SessionEnd leaves a mark with the Codex process above it, and starts nothing", { timeout: 60000 }, () => {
