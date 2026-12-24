@@ -101,9 +101,13 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
 
   await server.stop();
   await until("SessionEnd leaves its mark", () => readMark(AGENT, thread.id)?.event === "SessionEnd");
+  const closed = readMark(AGENT, thread.id);
   // Codex refuses this while the thread is open.
   await codex(["exec", ...OFFLINE, "--skip-git-repo-check", "resume", thread.id, "one-shot again"]);
-  assert.equal(readMark(AGENT, thread.id)?.event, "SessionEnd", "the one-shot run looked like the session coming back");
+  const mark = readMark(AGENT, thread.id);
+  assert.equal(mark?.event, "SessionEnd", "the one-shot run looked like the session coming back");
+  // On a slow computer its hooks may not know what runs them. One that does leaves no mark of its own.
+  if (mark?.id !== closed?.id) assert.equal(mark?.server, undefined, "the one-shot run was taken for a session");
   server = await startServer();
   await server.call("thread/resume", { threadId: thread.id });
   await notified("a notice after the restart", 60_000);
