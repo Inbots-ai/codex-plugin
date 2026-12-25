@@ -12,9 +12,9 @@ const REPO = fileURLToPath(new URL("../..", import.meta.url));
 export const CODEX = join(REPO, "node_modules", "@openai", "codex", "bin", "codex.js");
 
 // A command the model asks to run, an Inbots tool it calls, or what it says.
-export type Reply = { command: string; outsideSandbox: boolean } | { tool: string } | { say: string };
+export type Reply = { command: string; outsideSandbox: boolean } | { tool: string; args?: object } | { say: string };
 
-export async function startModel(reply: () => Reply) {
+export async function startModel(reply: (request: string) => Reply) {
   const bodies: string[] = []; // every request, whole
   const http = createServer((request, response) => {
     let body = "";
@@ -23,11 +23,11 @@ export async function startModel(reply: () => Reply) {
       if (!request.url?.includes("/responses")) return void response.writeHead(404).end("{}");
       bodies.push(body);
       const id = String(bodies.length);
-      const next = reply();
+      const next = reply(body);
       const item = "say" in next
         ? { type: "message", id: `m${id}`, role: "assistant", content: [{ type: "output_text", text: next.say }] }
         : "tool" in next
-        ? { type: "function_call", id: `f${id}`, call_id: `c${id}`, namespace: "mcp__inbots", name: next.tool, arguments: "{}" }
+        ? { type: "function_call", id: `f${id}`, call_id: `c${id}`, namespace: "mcp__inbots", name: next.tool, arguments: JSON.stringify(next.args ?? {}) }
         : { type: "function_call", id: `f${id}`, call_id: `c${id}`, name: "exec_command", arguments: JSON.stringify({ cmd: next.command, yield_time_ms: 30_000, ...(next.outsideSandbox && { sandbox_permissions: "require_escalated", justification: "Go on?" }) }) };
       const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       response.writeHead(200, { "content-type": "text/event-stream" });
@@ -101,7 +101,8 @@ export async function runTurn(text: string, cwd: string, env: NodeJS.ProcessEnv,
             send({ id: 3, method: "turn/start", params: { threadId: result.thread.id, input: [{ type: "text", text }] } });
           } else if (method !== undefined && id !== undefined) {
             turn.asked++;
-            send({ id, result: decision === "always allow" ? { action: "accept", content: {}, _meta: { persist: "always" } } : { decision } });
+            if (method === "mcpServer/elicitation/request" && decision === "decline") send({ id, result: { action: "decline" } });
+            else send({ id, result: decision === "always allow" ? { action: "accept", content: {}, _meta: { persist: "always" } } : { decision } });
           } else if (method === "item/started" && params.item.type === "commandExecution") {
             running.add(params.item.id);
           } else if (method === "item/completed" && params.item.type === "commandExecution") {
