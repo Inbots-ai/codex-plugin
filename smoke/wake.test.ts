@@ -11,13 +11,15 @@ import { delimiter, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { ENTRY } from "../scripts/mcp-entry.ts";
+import { refreshHelper } from "../scripts/refresh-helper.ts";
 import { readProcess } from "../scripts/process-info.ts";
 import { listWaiters, stopWaiters } from "../scripts/waiters.ts";
-import { readError, readMark, readPending } from "../scripts/waiter-files.ts";
+import { readError, readMark, readPending, removePending } from "../scripts/waiter-files.ts";
 import { installPrograms } from "../tests/support/fake-programs.ts";
 import { FAKE_KEY, connect, tempDir } from "../tests/support/folder-layouts.ts";
 import { useHome } from "../tests/support/home.ts";
-import { makeCodexHome } from "./support/codex.ts";
+import { makeCodexHome, startInbots } from "./support/codex.ts";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const CODEX = join(REPO, "node_modules", "@openai", "codex", "bin", "codex.js");
@@ -30,8 +32,10 @@ const OFFLINE = ["-c", "mcp_servers.inbots.enabled=false"];
 const base = tempDir();
 const home = join(base, "home");
 const project = join(base, "project");
+const newProject = join(base, "new project");
 const codexHome = join(base, "codex-home");
 const asked: string[] = []; // everything the model was sent, one entry per request
+const tools: string[] = []; // the tools it was offered, as JSON, one entry per request
 let undoHome: () => void;
 let model: ReturnType<typeof createServer>;
 let release: Promise<void> | undefined; // the model answers only after this
@@ -59,9 +63,7 @@ model_provider = "stand-in"
 name = "stand-in"
 base_url = "http://127.0.0.1:${port}/v1"
 wire_api = "responses"
-[projects.'${project}']
-trust_level = "trusted"
-`);
+${[project, newProject].map((folder) => `[projects.'${folder}']\ntrust_level = "trusted"\n`).join("")}`);
   // Only what a user gets. Codex reads the whole plugin before each hook, so node_modules would also make every hook slow.
   const shipped = join(base, "shipped");
   for (const file of execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO, encoding: "utf8" }).split("\n").filter(Boolean)) {
@@ -75,7 +77,7 @@ trust_level = "trusted"
 
 after(async () => {
   await server?.stop().catch((error) => console.error(error));
-  const left = await stopWaiters(AGENT, project);
+  const left = [...(await stopWaiters(AGENT, project)), ...(await stopWaiters(AGENT, newProject))];
   // Whatever happened above, no waiter may stay behind.
   for (const { pid } of [...left, ...listWaiters(AGENT)]) {
     try {
@@ -157,6 +159,34 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
   assert.equal(asked.join().includes(FAKE_KEY), false, "the model saw the key");
 });
 
+// Why the last step of connect and create is a new chat (/new), and not a restart. The server stays the same all the time.
+test("a chat started after connecting has the Inbots tools and is woken by mail, without a restart", { timeout: 120_000 }, async (t) => {
+  // The test above closes its chat right after a notice. The waiter then keeps the event, to ring in the next chat too.
+  removePending(AGENT, readPending(AGENT));
+  mkdirSync(newProject);
+  const inbots = await startInbots(() => {});
+  t.after(() => inbots.stop());
+  await server.stop(); // it still runs when this test runs alone
+  server = await startServer([]);
+  const start = async () => (await server.call<{ thread: { id: string } }>("thread/start", { cwd: newProject })).thread.id;
+  await prompt(await start(), "before connecting");
+  assert.equal(tools.at(-1)!.includes("mcp__inbots"), false);
+
+  refreshHelper();
+  connect(newProject, AGENT);
+  inbots.use(newProject);
+  const thread = await start();
+  // The chat has loaded its tools. The waiter only listens with the entry as shipped, and with the key the chat has.
+  writeFileSync(join(newProject, ".codex", "config.toml"), ENTRY);
+  await prompt(thread, "after connecting");
+  assert.ok(tools.at(-1)!.includes("mcp__inbots"), "the new chat has no Inbots tools");
+  // The old chat may have a waiter too, when its Stop hook ran after connecting.
+  await until("the new chat's waiter listens", () => listWaiters(AGENT).some((waiter) => waiter.listening && waiter.thread === thread));
+  await until("Stop leaves its mark", () => readMark(AGENT, thread)?.event === "Stop");
+  await notified("the notice");
+  assert.ok(asked.at(-1)!.includes("after connecting"), "another chat was woken");
+});
+
 // An event arrives while the session is idle, and exactly one turn starts with exactly the notice.
 async function notified(what: string, ms = 30_000): Promise<void> {
   const count = () => asked.filter((text) => text.endsWith(NOTICE)).length;
@@ -194,8 +224,8 @@ async function codex(args: string[]): Promise<void> {
 
 type Server = { call: <T>(method: string, params: object) => Promise<T>; stop: () => Promise<void>; log: () => string };
 
-async function startServer(): Promise<Server> {
-  const child: ChildProcess = spawn(process.execPath, [CODEX, ...OFFLINE, "app-server"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"], timeout: 230_000 });
+async function startServer(options = OFFLINE): Promise<Server> {
+  const child: ChildProcess = spawn(process.execPath, [CODEX, ...options, "app-server"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"], timeout: 230_000 });
   // Not "close": on Windows the waiter inherits the server's output, so that stays open as long as the waiter runs.
   const exited = new Promise<void>((resolve) => child.on("exit", () => resolve()));
   const answers = new Map<number, (message: { result?: unknown; error?: unknown }) => void>();
@@ -284,7 +314,9 @@ async function startModel(): Promise<ReturnType<typeof createServer>> {
     request.on("data", (chunk) => (body += chunk));
     request.on("end", async () => {
       if (!request.url?.includes("/responses")) return void response.writeHead(404).end("{}");
-      const input = (JSON.parse(body).input ?? []) as { content?: { text?: string }[] }[];
+      const sent = JSON.parse(body);
+      const input = (sent.input ?? []) as { content?: { text?: string }[] }[];
+      tools.push(JSON.stringify(sent.tools ?? []));
       asked.push(input.flatMap((item) => (Array.isArray(item.content) ? item.content : [])).map((part) => part.text ?? "").join("\n"));
       await release;
       const id = `resp_${++count}`;
