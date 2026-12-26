@@ -109,7 +109,10 @@ export function stepsLeft(app: CodexApp, trust: HookTrust): string {
       : trust === "unknown" ? [`If you haven't approved the Inbots hooks yet: ${hookSteps("not-approved", each).map((step) => step.replace(/\.?$/, ".")).join(" ")}`]
       : hookSteps(trust, each);
     const status = "Type $inbots:status. It says Ready, or what is still missing.";
-    if (app === "none") return ["Start Codex in this folder. If it asks whether you trust the folder, say yes.", ...hooks, status];
+    if (app === "none") {
+      const again = trust === "changed" && each === "terminal" ? 1 : 0; // "Quit Codex and start it again"
+      return ["Start Codex in this folder. If it asks whether you trust the folder, say yes.", ...hooks.slice(again), status];
+    }
     // ponytail: a new chat may be enough in the desktop app too. Drop the restart once a full setup there has shown it.
     if (each === "desktop") return [...hooks, "Quit Codex, start it again and open a new chat in this folder", status];
     if (trust === "changed") return [...hooks, status]; // its steps start Codex again, which opens a new chat

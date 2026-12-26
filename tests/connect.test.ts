@@ -89,6 +89,7 @@ test("the steps that are left, for each app and state of the hooks", () => {
   assert.match(stepsLeft("none", "not-approved"), /^In the terminal:\n1\. Start Codex .*\n2\. Type \/hooks\n/);
   // Starting Codex again opens a new chat, so no /new.
   assert.match(stepsLeft("terminal", "changed"), /^1\. Quit Codex .*\n2\. Choose "Trust all and continue"\n3\. Type \$inbots:status/);
+  assert.match(stepsLeft("none", "changed"), /^In the terminal:\n1\. Start Codex .*\n2\. Choose "Trust all and continue"\n3\. Type \$inbots:status/);
   // Not checked isn't "not approved".
   assert.match(stepsLeft("terminal", "unknown"), /^1\. If you haven't approved the Inbots hooks yet: Type \/hooks\. Press t .*review\. Press Esc to close the list\.\n2\. Type \/new/);
 });
