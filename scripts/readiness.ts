@@ -98,6 +98,13 @@ function firstMissing(facts: Facts): Missing | undefined {
       steps: ["Wait a minute; the plugin tries again by itself", STATUS_STEP, "If it still says this, quit Codex, start it again in this folder and send any message"],
     };
   }
+  // Hooks that aren't approved are the likely cause.
+  if (facts.wakes === "none" && hooks === "unknown") {
+    return {
+      cause: "no chat is waiting for new mail yet, and whether the Inbots hooks are approved couldn't be checked.",
+      steps: (app) => [...hookSteps("not-approved", app), SEND_STEP, STATUS_STEP],
+    };
+  }
   if (facts.wakes === "none") return { cause: "no chat is waiting for new mail yet.", steps: [`In Codex, in this folder: ${SEND_STEP.replace("Send", "send")}`, STATUS_STEP] };
   return undefined;
 }
