@@ -39,18 +39,17 @@ export function runProgram(name: ProgramName, args: string[], options: RunOption
 
   return new Promise((resolve, reject) => {
     const [file, ...first] = command;
-    const child = spawn(file, [...first, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"], shell: false, windowsHide: true });
+    const child = spawn(file, [...first, ...args], { cwd, env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], shell: false, windowsHide: true });
     let stdout = "";
     let stderr = "";
-    child.stdin.on("error", () => {}); // it ended without reading everything, which its exit code tells
-    if (input === undefined) child.stdin.end();
-    else child.stdin.write(input.text);
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    child.stdin?.on("error", () => {}); // it ended without reading everything, which its exit code tells
+    if (input !== undefined) child.stdin!.write(input.text);
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
       onStdout?.(chunk);
-      if (input?.closeWhen(stdout)) child.stdin.end();
+      if (input?.closeWhen(stdout)) child.stdin!.end();
     });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
     let force: NodeJS.Timeout | undefined;
     const stop = () => {
       child.kill();
