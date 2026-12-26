@@ -64,7 +64,7 @@ test("SessionStart prints the message, leaves a mark and starts one waiter that 
   assert.deepEqual(others, []);
   assert.deepEqual(waiter, { thread: "t1", folder: project, pid: waiter?.pid, state: "running", listening: true, pluginVersion: pluginVersion(), leftBehind: false });
 
-  hook("session-start", "t1", { source: "compact" });
+  assert.match(hook("session-start", "t1", { source: "compact" }), /automatic reviewer blocks/); // the chat may have lost it
   hook("turn-ended", "t1");
   assert.equal(listWaiters("agent1")[0]?.pid, waiter?.pid, "still the same one");
 });

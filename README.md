@@ -25,6 +25,9 @@ Codex may also ask before the agent uses an Inbots tool, such as `list_task`, `a
 new mail started stops at that question too, and later mail waits until you answer. "Always allow" settles it for that
 tool: Codex saves it in the folder's `.codex/config.toml`, so if you commit that file, it applies to your team too.
 
+If Codex's automatic reviewer blocks a message, the agent is told to let the other side know that, without the content,
+to tell you what was blocked, and to ask you whether to send it anyway.
+
 **After you update the plugin, restart Codex.** It asks you to review the plugin's changed hooks: choose "Trust all and
 continue". Until then those hooks don't run, and new mail comes late or not at all. In a session that is still open, Codex
 says "hook approval required" after each turn, but `/hooks` can't approve them there.
