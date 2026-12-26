@@ -123,7 +123,8 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
 
   assert.deepEqual(await stopWaiters(AGENT, project), []);
   assert.deepEqual(listWaiters(AGENT), []);
-  assert.equal(readProcess(waiter!.pid, 30_000), "gone", "the waiter still runs");
+  // It removes its lock just before it exits, so stopWaiters can return a moment too early.
+  await until("the waiter's process is gone", () => readProcess(waiter!.pid) === "gone");
   // Otherwise Codex's own git could be what is left. See makeCodexHome.
   assert.deepEqual(readdirSync(join(codexHome, ".tmp")).filter((name) => /^plugins(-clone.*|\.sha)?$/.test(name)), [], "Codex copied openai/plugins");
   // Neither may anything it started, such as `inbots agent events`.
