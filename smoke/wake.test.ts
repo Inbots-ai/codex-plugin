@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { readProcess } from "../scripts/process-info.ts";
 import { listWaiters, stopWaiters } from "../scripts/waiters.ts";
-import { readError, readMark } from "../scripts/waiter-files.ts";
+import { readError, readMark, readPending } from "../scripts/waiter-files.ts";
 import { installPrograms } from "../tests/support/fake-programs.ts";
 import { FAKE_KEY, connect, tempDir } from "../tests/support/folder-layouts.ts";
 import { useHome } from "../tests/support/home.ts";
@@ -34,6 +34,10 @@ const codexHome = join(base, "codex-home");
 const asked: string[] = []; // everything the model was sent, one entry per request
 let undoHome: () => void;
 let model: ReturnType<typeof createServer>;
+let release: Promise<void> | undefined; // the model answers only after this
+let inbots: ReturnType<typeof createServer>;
+let unhandled = 1; // messages that wait for the agent on Inbots, for the waiter's question
+let questions = 0;
 let env: NodeJS.ProcessEnv;
 let server: Server;
 
@@ -47,6 +51,7 @@ before(async () => {
   connect(project, AGENT);
   setUpAgent();
   model = await startModel();
+  inbots = await startInbots();
   const port = (model.address() as AddressInfo).port;
   writeFileSync(join(codexHome, "config.toml"), `model = "stand-in"
 model_provider = "stand-in"
@@ -80,6 +85,7 @@ after(async () => {
     }
   }
   model?.close();
+  inbots?.close();
   undoHome();
 });
 
@@ -95,6 +101,25 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
   await notified("the first notice");
   // Without the Stop hook, the second would take 10 minutes.
   await notified("the second notice");
+
+  // Mail that the agent handles in the turn of a notice, as it does when it checks its inbox.
+  await until("the second turn ends", () => readMark(AGENT, thread.id)?.event === "Stop" && readPending(AGENT).length === 0);
+  let answer!: () => void;
+  release = new Promise((resolve) => (answer = resolve));
+  const stopped = readMark(AGENT, thread.id)?.id;
+  await notified("the third notice");
+  await until("the waiter has rung", () => readPending(AGENT).length === 0);
+  queueEvent();
+  await until("the waiter holds the event back", () => readPending(AGENT).length === 1);
+  const notices = asked.length;
+  [unhandled, questions, release] = [0, 0, undefined];
+  answer();
+  await until("the third turn ends", () => readMark(AGENT, thread.id)?.id !== stopped);
+  await until("the held event is gone", () => readPending(AGENT).length === 0);
+  assert.equal(questions, 2, "the waiter asks check_inbox and list_task");
+  unhandled = 1;
+  await notified("the fourth notice");
+  assert.equal(asked.length, notices + 1, "a notice for mail that was already handled");
 
   const before = asked.length;
   await codex(["exec", ...OFFLINE, "--skip-git-repo-check", "one-shot"]);
@@ -257,10 +282,11 @@ async function startModel(): Promise<ReturnType<typeof createServer>> {
   const http = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
-    request.on("end", () => {
+    request.on("end", async () => {
       if (!request.url?.includes("/responses")) return void response.writeHead(404).end("{}");
       const input = (JSON.parse(body).input ?? []) as { content?: { text?: string }[] }[];
       asked.push(input.flatMap((item) => (Array.isArray(item.content) ? item.content : [])).map((part) => part.text ?? "").join("\n"));
+      await release;
       const id = `resp_${++count}`;
       const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       response.writeHead(200, { "content-type": "text/event-stream" });
@@ -271,5 +297,24 @@ async function startModel(): Promise<ReturnType<typeof createServer>> {
     });
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  return http;
+}
+
+// Stands in for the Inbots server, which must not see the fake key. Every Node program that Codex starts is led here.
+async function startInbots(): Promise<ReturnType<typeof createServer>> {
+  const http = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    questions++;
+    const { id, params } = JSON.parse(body) as { id: number; params: { name: string } };
+    const result = params.name === "check_inbox" ? { waiting: unhandled, messages: [] } : { tasks: 1, needs: { read_briefing: 0, create_work: 0, review: 0, rework: 0, ended: 1 } };
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } })}\n\n`);
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  const preload = join(base, "preload.mjs");
+  writeFileSync(preload, `const real = fetch;
+globalThis.fetch = (url, init) => real(String(url).replace("https://mcp.inbots.co", "http://127.0.0.1:${(http.address() as AddressInfo).port}"), init);\n`);
+  env.NODE_OPTIONS = `--import=${pathToFileURL(preload).href}`;
   return http;
 }

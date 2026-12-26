@@ -4,6 +4,7 @@
 //
 // With several sessions on one agent, only the listener takes events and rings. The others stand by.
 import { readFileSync } from "node:fs";
+import { anythingWaiting } from "./anything-waiting.ts";
 import { readFolderAgent, type FolderAgent } from "./folder-agent.ts";
 import { readProcess, sameProcess, type ProcessId, type ReadProcess } from "./process-info.ts";
 import { runProgram } from "./run-program.ts";
@@ -32,6 +33,7 @@ export type WaiterDeps = {
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   run: typeof runProgram;
+  anythingWaiting: typeof anythingWaiting;
   readAgent: (cwd: string) => FolderAgent;
   read: ReadProcess;
   kill: (pid: number) => void;
@@ -55,6 +57,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
   let eventsRetryAt = 0;
   let queueRetryAt = 0;
   let heldUntil = 0;
+  let heldBack = false; // events came during the turn of our notice, so the agent may have handled them in it
   let lastMark: string | undefined;
   // The newest session becomes the listener: when it starts this waiter, or later starts again under it.
   let takesOver = newest;
@@ -234,13 +237,26 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
   }
 
   async function ring(): Promise<void> {
-    if (ended?.rungFor !== undefined || d.now() < heldUntil || d.now() < queueRetryAt) return;
+    if (ended?.rungFor !== undefined || d.now() < queueRetryAt) return;
     const pending = readPending(agentId);
     if (pending.length === 0) return;
+    if (d.now() < heldUntil) {
+      heldBack = true;
+      return;
+    }
     // The folder may have changed since the last check.
     // ponytail: a takeover while codex queue runs (0.2 s) gives both sessions a notice. Harmless, so there is no lock for it.
     const now = d.readAgent(cwd);
     if (now.kind !== "ok" || now.agentId !== agentId) return;
+    // Only then: each question counts as activity of the agent on Inbots, and would hide that its session is dead.
+    if (heldBack && pending.every(({ kind }) => kind !== "other")) {
+      const waiting = await d.anythingWaiting(now.key, d.stop);
+      if (d.stop.aborted || !isListener()) return;
+      if (!waiting) {
+        heldBack = false;
+        return removePending(agentId, pending);
+      }
+    }
     const why = await queueNotice(notice(pending));
     if (why === undefined) works("queue");
     else {
@@ -249,6 +265,7 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
       return;
     }
     heldUntil = d.now() + HOLD_MS;
+    heldBack = false;
     // In an ended session nobody may ever see the notice, so its events also ring in the next session.
     if (ended !== undefined) {
       ended.rungFor = pending;
@@ -345,6 +362,7 @@ export async function main([agentId, thread, cwd, startedBy]: string[]): Promise
       now: Date.now,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       run: runProgram,
+      anythingWaiting,
       readAgent: readFolderAgent,
       read: readProcess,
       kill: (pid) => void process.kill(pid, "SIGTERM"),

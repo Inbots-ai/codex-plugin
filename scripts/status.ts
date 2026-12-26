@@ -7,7 +7,7 @@ import { readFolderAgent } from "./folder-agent.ts";
 import { cliProblem, cliVersion, programVersion, type Version } from "./inbots-cli.ts";
 import type { Marker } from "./key-file.ts";
 import { findLeftovers } from "./leftovers.ts";
-import { ENTRY } from "./mcp-entry.ts";
+import { SERVER_URL } from "./mcp-entry.ts";
 import { helperIsCurrent } from "./refresh-helper.ts";
 import { readError, readPending } from "./waiter-files.ts";
 import { pluginVersion } from "./waiter.ts";
@@ -78,10 +78,9 @@ const KEY_LINES: Record<KeyState, (agentId: string) => string> = {
 
 // The first request that Codex itself sends. Inbots answers 401 only to a key it doesn't accept.
 async function checkKey(key: string): Promise<KeyState> {
-  const url = /^url = "(.*)"$/m.exec(ENTRY)![1]!;
   const params = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "inbots-codex-plugin", version: "0" } };
   try {
-    const { status } = await fetch(url, {
+    const { status } = await fetch(SERVER_URL, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${key}` },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params }),

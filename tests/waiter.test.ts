@@ -46,6 +46,8 @@ function makeWorld() {
     unstick: [] as (() => void)[], // ends the stuck calls, one each
     rings: [] as { thread: string; text: string }[],
     keys: [] as (string | undefined)[],
+    left: async () => true, // Inbots' answer: does anything still wait for the agent?
+    questions: [] as string[], // the key of each time that it was asked
     agent: { kind: "ok", folder: FOLDER, agentId: AGENT, key: FAKE_KEY } as FolderAgent,
     inbots: undefined as ProgramResult | "hangs" | "stuck" | undefined, // what a call answers at once, instead of waiting. "stuck" doesn't even end when it's stopped
     codex: { kind: "exited", code: 0, stdout: "Queued", stderr: "" } as ProgramResult | "never",
@@ -65,6 +67,7 @@ function makeWorld() {
         run,
         readAgent: () => w.agent,
         read: (other: number, timeoutMs?: number) => w.read(other, timeoutMs),
+        anythingWaiting: (key: string) => (w.questions.push(key), w.left()),
         kill: (other: number) => waitersByPid.get(other)?.abort(),
         stop: stop.signal,
       };
@@ -177,6 +180,62 @@ test("one ring per turn: the next one waits for Stop", async () => {
   writeMark(AGENT, "t1", "Stop");
   await seconds(2);
   assert.match(texts()[1]!, /1 message, 1 task update/);
+});
+
+test("mail that the agent handled in the turn of our notice doesn't ring again", async () => {
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(2);
+  assert.deepEqual([world.rings.length, world.questions], [1, []], "an idle session rings without asking Inbots");
+  world.arrive(MESSAGE, TASK);
+  await seconds(5);
+  world.left = async () => false;
+  writeMark(AGENT, "t1", "Stop");
+  await seconds(5);
+  assert.deepEqual([world.rings.length, world.questions, readPending(AGENT)], [1, [FAKE_KEY], []]);
+  world.arrive(MESSAGE);
+  await seconds(2);
+  assert.deepEqual([world.rings.length, world.questions.length], [2, 1], "idle again, so new mail rings without a question");
+});
+
+test("only the events from before the question are dropped", async () => {
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(2);
+  world.arrive(MESSAGE);
+  await seconds(5);
+  world.left = () => world.clock.sleep(3000).then(() => false);
+  writeMark(AGENT, "t1", "Stop");
+  await seconds(2);
+  world.arrive(TASK);
+  await seconds(5);
+  assert.deepEqual(texts().slice(1), ["t1: [Inbots plugin] New mail: 1 task update. Call check_inbox and list_task."]);
+});
+
+test("an event of a kind we don't know rings without a question", async () => {
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(2);
+  world.arrive("not json");
+  world.left = async () => false;
+  await seconds(5);
+  writeMark(AGENT, "t1", "Stop");
+  await seconds(2);
+  assert.deepEqual([world.rings.length, world.questions], [2, []]);
+});
+
+test("another session takes over, or the waiter is stopped, during the question: no ring here", async () => {
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(2);
+  world.arrive(MESSAGE);
+  await seconds(5);
+  world.left = () => world.clock.sleep(4000).then(() => true);
+  writeMark(AGENT, "t1", "Stop");
+  await seconds(2);
+  startSession("t2");
+  await seconds(10);
+  assert.deepEqual(world.rings.map(({ thread }) => thread), ["t1", "t2"]);
 });
 
 test("an interrupted or failed turn runs no Stop: the next ring comes after 10 minutes", async () => {
