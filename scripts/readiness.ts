@@ -56,7 +56,7 @@ function firstMissing(facts: Facts): Missing | undefined {
   if (cliProblem !== undefined) return { cause: cliProblem, steps: [STATUS_STEP] };
   if (facts.key === "rejected") return { cause: "the agent's key no longer works here.", steps: [`Type $inbots:connect ${agentId}`] };
   if (facts.tools === "no-entry") {
-    return { cause: "the Inbots entry in .codex/config.toml is missing or was changed.", steps: [`Open ${facts.config} and delete the part that starts with [mcp_servers.inbots], if it's still there`, `Type $inbots:connect ${agentId}`] };
+    return { cause: "the Inbots entry in .codex/config.toml is missing or was changed.", steps: [`Open ${facts.config} and delete every part whose heading starts with [mcp_servers.inbots, if there is one`, `Type $inbots:connect ${agentId}`] };
   }
   if (facts.tools === "not-loaded") {
     return { cause: "Codex doesn't load this folder's Inbots tools.", steps: ["Quit Codex and start it again in this folder", "If Codex asks whether you trust this folder, say yes", STATUS_STEP] };
