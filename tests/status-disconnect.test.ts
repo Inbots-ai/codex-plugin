@@ -117,7 +117,7 @@ test("status: each line's other texts", async () => {
 test("status ends with what's missing, or with the chat that new mail wakes", async () => {
   const folder = connected("ready", "agent_ready");
   const agents = [{ ...AGENT, id: "agent_ready" }];
-  const running = { "inbots listen status": { out: { status: "running", listener: { url: "https://mcp.inbots.co" }, agents } } };
+  const running = { "inbots listen status": { out: { status: "running", listener: { url: "https://mcp.inbots.co", port: 8080 }, agents } } };
   const end = async (answers = {}, thread?: string) =>
     (await runner.run(folder, ["status"], { ...running, ...answers }, thread === undefined ? {} : { CODEX_THREAD_ID: thread })).out.split("\n\n")[1]!;
   runner.server.accepts = new Set([FAKE_KEY]);
@@ -127,7 +127,7 @@ test("status ends with what's missing, or with the chat that new mail wakes", as
   takeListener("agent_ready", { pid: 999999, startedAt: "x", thread: "t1" });
   assert.equal(await end({}, "t1"), "Ready: new mail wakes this chat.\n");
   assert.equal(await end({}, "t2"), "New mail wakes another chat with this agent. To move it here, start a new chat.\n");
-  assert.equal(await end(), "New mail wakes a chat in this folder.\n");
+  assert.equal(await end(), "New mail wakes the chat t1.\n");
 
   assert.match(await end({ "codex app-server": hooks("untrusted") }, "t1"), /^Not ready: .*hooks aren't approved\./);
   assert.match(await end({ "codex app-server": hooks("modified") }, "t1"), /^Not ready: .*hooks changed/);
@@ -144,7 +144,7 @@ test("status ends with what's missing, or with the chat that new mail wakes", as
   const { out } = await runner.run(folder, ["status"], running);
   assert.match(out, /Address: +doesn't reach the listener\n/);
   assert.match(out, /\nNot ready: your public address doesn't reach the Inbots listener\./);
-  assert.ok(!out.includes("https://mcp.inbots.co"), "the address stays out of the chat");
+  assert.match(out, /ngrok http 8080\n2\. If it shows another address than https:\/\/mcp\.inbots\.co, run: .* --port 8080\n/);
   runner.server.status = 503; // no answer from Inbots either, so it may be this computer
   assert.match((await runner.run(folder, ["status"], running)).out, /Address: +couldn't check\n/);
   runner.server.status = undefined;

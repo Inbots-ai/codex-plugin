@@ -38,7 +38,7 @@ export function main(args: string[]): Promise<number> {
     const sandboxed = inSandbox(key !== "unknown");
     const listener = state.kind !== "ok" ? "unknown" : state.listener ? "running" : sandboxed ? "unknown" : "stopped";
     // Without an answer from Inbots this computer may be offline, which says nothing about the address.
-    const address = state.kind !== "ok" || state.address === undefined ? "unknown" : (await reachesListener(state.address, agentId)) ? "works" : key === "unknown" ? "unknown" : "dead";
+    const address = state.kind !== "ok" || state.address === undefined ? "unknown" : (await reachesListener(state.address.url, agentId)) ? "works" : key === "unknown" ? "unknown" : "dead";
     const thread = process.env.CODEX_THREAD_ID;
     const left = findLeftovers(folder); // may be nearer than the connected folder
     const lines: [string, string][] = [
@@ -65,9 +65,11 @@ export function main(args: string[]): Promise<number> {
       agent: state.kind,
       listener,
       address,
+      listensOn: state.kind === "ok" ? state.address : undefined,
       hooks,
       chatHasTools: !startedBeforeConnect(agentId, agent.folder, thread),
-      wakes: wokenChat(agentId, agent.folder, thread, sandboxed),
+      thread,
+      wakes: wokenChat(agentId, sandboxed),
       waitingFails: readError(agentId)?.cause,
       command: terminalCommand("status", "--folder", folder),
     });
@@ -157,12 +159,11 @@ function startedBeforeConnect(agentId: string, folder: string, thread: string | 
   return Number.parseInt(thread.slice(0, 13).replace("-", ""), 16) < keySavedAt(folder);
 }
 
-function wokenChat(agentId: string, folder: string, thread: string | undefined, sandboxed: boolean): Facts["wakes"] {
+function wokenChat(agentId: string, sandboxed: boolean): Facts["wakes"] {
   const waiter = listWaiters(agentId).find(({ listening }) => listening);
   if (waiter === undefined) return "none";
-  if (waiter.state !== "running") return waiter.state === "cant-check" || sandboxed ? "unknown" : "none";
-  if (thread !== undefined) return waiter.thread === thread ? "this" : "another";
-  return waiter.folder === folder ? "some" : "another";
+  if (waiter.state === "running") return { thread: waiter.thread };
+  return waiter.state === "cant-check" || sandboxed ? "unknown" : "none";
 }
 
 function waitingLine(agentId: string, state: AgentState): string {

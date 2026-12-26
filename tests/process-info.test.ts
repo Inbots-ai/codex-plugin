@@ -93,6 +93,10 @@ test("which Codex app the user is in", { skip: process.platform === "win32" }, (
   assert.equal(app("/opt/homebrew/bin/codex"), "terminal");
   assert.equal(app("codex", "app-server", "--managed-daemon"), "terminal");
   assert.equal(app("codex", "app-server"), "unknown", "an editor");
+  delete process.env.CODEX_THREAD_ID;
+  assert.equal(app("login"), "none");
+  process.env.CODEX_THREAD_ID = "t1";
   assert.equal(app("login"), "unknown");
+  delete process.env.CODEX_THREAD_ID;
   assert.equal(findCodexApp(() => "cant-read"), "unknown");
 });

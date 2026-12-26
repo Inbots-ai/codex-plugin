@@ -4,20 +4,20 @@ import { readiness, type Facts } from "../scripts/readiness.ts";
 
 const fine: Facts = {
   agentId: "a1", app: "terminal", cliProblem: undefined, key: "works", tools: "loaded", agent: "ok", listener: "running",
-  address: "works", hooks: "approved", chatHasTools: true, wakes: "this", waitingFails: undefined, command: "node main.mjs status",
+  address: "works", listensOn: { url: "https://x.example", port: 7777 }, hooks: "approved", chatHasTools: true, thread: "t1", wakes: { thread: "t1" }, waitingFails: undefined, command: "node main.mjs status",
 };
 const says = (changed: Partial<Facts>) => readiness({ ...fine, ...changed });
 
 test("ready, and which chat new mail wakes", () => {
   assert.equal(says({}), "Ready: new mail wakes this chat.");
-  assert.equal(says({ wakes: "another" }), "New mail wakes another chat with this agent. To move it here, start a new chat.");
-  assert.equal(says({ wakes: "some" }), "New mail wakes a chat in this folder.");
+  assert.equal(says({ wakes: { thread: "t2" } }), "New mail wakes another chat with this agent. To move it here, start a new chat.");
+  assert.equal(says({ app: "none", thread: undefined }), "New mail wakes the chat t1.");
 });
 
 test("hooks that aren't approved: the steps of the app the user is in, or of both", () => {
   const cause = "Not ready: new mail can't wake Codex yet, because the Inbots hooks aren't approved.\n";
   const terminal = '1. Type /hooks\n2. Press t to trust them\n3. Send any message, for example "hi"';
-  const desktop = '1. Open Settings, then Plugins, then Inbots\n2. Under Hooks, trust the Inbots hooks\n3. Come back to this chat and send any message, for example "hi"';
+  const desktop = '1. Open Settings, then Hooks (in the left menu, under Coding)\n2. Click Inbots, and turn on all three: SessionStart, SessionEnd and Stop\n3. Come back to this chat and send any message, for example "hi"';
   assert.equal(says({ hooks: "not-approved" }), cause + terminal);
   assert.equal(says({ hooks: "not-approved", app: "desktop" }), cause + desktop);
   assert.equal(says({ hooks: "not-approved", app: "unknown" }), `${cause}In the terminal:\n${terminal}\nIn the desktop app:\n${desktop}`);
@@ -30,7 +30,7 @@ const CAUSES: [Partial<Facts>, RegExp][] = [
   [{ tools: "not-loaded" }, /doesn't load this folder's Inbots tools/],
   [{ agent: "not-set-up" }, /inbots agent setup --agent a1\n2\. Type \$inbots:status$/],
   [{ listener: "stopped" }, /no Inbots listener runs/],
-  [{ address: "dead" }, /public address.*\n1\. .*ngrok http 7777\n2\. .*--force\n3\. Type \$inbots:status$/],
+  [{ address: "dead" }, /public address.*\n1\. .*ngrok http 7777\n2\. If it shows another address than https:\/\/x\.example, .*--force\n3\. Type \$inbots:status$/],
   [{ hooks: "off" }, /switched off/],
   [{ chatHasTools: false }, /started before the folder was connected.*\n1\. Type \/new\n2\. Type \$inbots:status$/],
   [{ waitingFails: "disk full" }, /waiting for new mail fails: disk full/],
@@ -51,5 +51,6 @@ test("what couldn't be checked is never called ready, and never hides something 
   for (const fact of ["key", "tools", "listener", "address", "hooks", "wakes"] as const) {
     assert.match(says({ [fact]: "unknown" }), /^Can't tell yet: couldn't check .+\.\n1\. Run this in a terminal: node main\.mjs status$/);
   }
+  assert.match(says({ app: "none", key: "unknown" }), /1\. Run this again: node/);
   assert.match(says({ key: "unknown", hooks: "not-approved" }), /^Not ready: /);
 });

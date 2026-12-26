@@ -76,7 +76,7 @@ globalThis.fetch = (url, init) => real(String(url).replace("https://mcp.inbots.c
     "inbots agent setup": { out: { agent: AGENT, webhook: "on" } },
     [`inbots agent setup --agent ${AGENT.id} --new-key`]: { out: { agent: AGENT, webhook: "on", apiKey: NEW_KEY } },
     "inbots agent create": { out: { agent: AGENT, apiKey: NEW_KEY } },
-    "inbots listen status": { out: { status: "running", listener: { url: address }, agents: [{ ...AGENT, unread: 2 }] } },
+    "inbots listen status": { out: { status: "running", listener: { url: address, port: 7777 }, agents: [{ ...AGENT, unread: 2 }] } },
     "codex --version": { out: "codex-cli 0.180.0" },
     "codex mcp get inbots": { out: {} },
     "codex app-server": hooks("trusted"),
