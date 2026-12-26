@@ -48,7 +48,6 @@ export function main(args: string[]): Promise<number> {
       done: [`Connected ${folder} to Inbots agent ${agent.name} (workspace ${agent.workspace}).`, `${agent.name} has a new key. Its old key no longer works.`],
       listenerLine: agent.listens ? undefined : NO_LISTENER,
       above,
-      again: connected?.folder === folder,
     });
   });
 }

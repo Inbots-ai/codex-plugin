@@ -36,7 +36,6 @@ export function main(args: string[]): Promise<number> {
       done: [`Created Inbots agent ${agent.name} (workspace ${agent.workspace}) and connected ${folder} to it.`],
       listenerLine: listens ? undefined : setup?.ok ? NO_LISTENER : `${agent.name} isn't set up on this computer yet, so new mail can't wake Codex. In a terminal run: inbots agent setup --agent ${agent.id}`,
       above: now.kind === "none" ? now.connectedAbove : now.folder,
-      again: false,
     });
   });
 }

@@ -7,10 +7,13 @@ import { Refusal, cannotWrite } from "./command.ts";
 import { configPath, readConfig, writeConfig } from "./config-file.ts";
 import type { FolderAgent } from "./folder-agent.ts";
 import { ignoreKeyFile, type Ignored } from "./git-exclude.ts";
+import { hookSteps, numberedSteps } from "./hook-steps.ts";
+import { readHookTrust, type HookTrust } from "./hook-trust.ts";
 import { cliProblem, cliVersion, type NewAgent } from "./inbots-cli.ts";
 import { saveKey, writeMarker, type Marker } from "./key-file.ts";
 import { addEntry, hasEntry, hasOtherEntry } from "./mcp-entry.ts";
 import { KEY_FILE } from "./mcp-headers.mjs";
+import { findCodexApp, type CodexApp } from "./process-info.ts";
 import { refreshHelper } from "./refresh-helper.ts";
 import { runProgram } from "./run-program.ts";
 
@@ -80,21 +83,9 @@ export type Connected = {
   listenerLine: string | undefined;
   // Another connected folder further up.
   above: string | undefined;
-  // It was connected to the same agent before.
-  again: boolean;
 };
 
-export async function printConnected({ folder, ignored, done, listenerLine, above, again }: Connected): Promise<void> {
-  const loaded = await codexLoadsEntry(folder);
-  const steps = ["Quit Codex and start it again in this folder."];
-  if (loaded !== true) steps.push("If Codex asks whether you trust this folder, say yes. Without that, the Inbots tools don't load.");
-  if (!again || loaded !== true) {
-    steps.push(
-      "Type /hooks and approve the Inbots hooks. Without that, new mail can't wake Codex.",
-      "Send any prompt. Codex waits for new mail from the first prompt on.",
-      'Codex may ask you before it uses an Inbots tool, such as list_task or acknowledge. New mail waits until you answer. "Always allow" settles it for that tool in this folder.',
-    );
-  }
+export async function printConnected({ folder, ignored, done, listenerLine, above }: Connected): Promise<void> {
   const lines = [
     ...done,
     GIT_LINES[ignored as Exclude<Ignored, "exposed">],
@@ -103,9 +94,30 @@ export async function printConnected({ folder, ignored, done, listenerLine, abov
     ...(listenerLine === undefined ? [] : [listenerLine]),
     "",
     "To finish:",
-    ...steps.map((step, index) => `${index + 1}. ${step}`),
+    stepsLeft(findCodexApp(), await readHookTrust(folder)),
   ];
   console.log(lines.join("\n"));
+}
+
+// From a connected folder to a chat that new mail wakes. A chat loads its Inbots tools when it starts, so this takes a new
+// one. In the terminal, /new also makes Codex trust the folder, unless the user refused that before or Codex may not write
+// there. Status, the last step, tells what is still missing then.
+export function stepsLeft(app: CodexApp, trust: HookTrust): string {
+  return numberedSteps(app, (each) => {
+    const hooks =
+      trust === "approved" ? []
+      : trust === "unknown" ? [`If you haven't approved the Inbots hooks yet: ${hookSteps("not-approved", each).map((step) => step.replace(/\.?$/, ".")).join(" ")}`]
+      : hookSteps(trust, each);
+    const status = "Type $inbots:status. It says Ready, or what is still missing.";
+    if (app === "none") {
+      const again = trust === "changed" && each === "terminal" ? 1 : 0; // "Quit Codex and start it again"
+      return ["Start Codex in this folder. If it asks whether you trust the folder, say yes.", ...hooks.slice(again), status];
+    }
+    // ponytail: a new chat may be enough in the desktop app too. Drop the restart once a full setup there has shown it.
+    if (each === "desktop") return [...hooks, "Quit Codex, start it again and open a new chat in this folder", status];
+    if (trust === "changed") return [...hooks, status]; // its steps start Codex again, which opens a new chat
+    return [...hooks, "Type /new. If Codex asks where the new conversation should run, keep the choice it suggests.", status];
+  });
 }
 
 export const NO_LISTENER = "No listener runs on this computer yet, so mail waits in Inbots. To start one, run in a terminal: inbots listen --url <your public URL>";
