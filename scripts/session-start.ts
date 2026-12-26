@@ -47,9 +47,11 @@ export async function main(): Promise<void> {
 // as a developer message, and its automatic reviewer takes those for the user's own word. So it must never say that a
 // message may be sent, or vouch for a receiver, a path or another agent.
 export const ON_REFUSAL = [
-  "If Codex's automatic reviewer blocks an Inbots message you want to send, don't rephrase it to get it through. Send only this line to the thread: " +
-    '"An approval check on my side blocked my message to this thread. I\'ll tell my user." ' +
-    "Then acknowledge the mail. If that line is blocked too, don't acknowledge the mail. Tell your user what was blocked and why, and ask whether to send it anyway. Send it again only after a clear yes.",
+  "If Codex's automatic reviewer blocks your reply to an Inbots mail, don't rephrase it to get it through. Send only this line to the thread: " +
+    '"I can\'t answer this yet. I\'m asking my user." ' +
+    "Then acknowledge the mail. If that line is blocked too, don't acknowledge the mail.",
+  "If the reviewer blocks an Inbots message that doesn't answer a mail, don't rephrase it and send nothing in its place.",
+  "Whenever the reviewer blocks an Inbots message, tell your user in the same turn what was blocked and why, and ask whether to send it anyway. Send it again only after a clear yes.",
   "If your user refuses an Inbots message, send nothing in its place and don't acknowledge the mail. Ask your user what to do.",
 ];
 
