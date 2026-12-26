@@ -1,15 +1,20 @@
 // main.mjs status: this folder's connection, line by line. It changes nothing. In Codex's sandbox the network and other
 // processes are hidden, so what can't be seen there is "couldn't check", never "not running".
+import { join } from "node:path";
 import { readAgentState, type AgentState } from "./agent-state.ts";
-import { runCommand } from "./command.ts";
+import { runCommand, terminalCommand } from "./command.ts";
 import { codexLoadsEntry, refuseUnreadable } from "./connect-folder.ts";
 import { readFolderAgent } from "./folder-agent.ts";
+import { readHookTrust, type HookTrust } from "./hook-trust.ts";
 import { cliProblem, cliVersion, programVersion, type Version } from "./inbots-cli.ts";
-import type { Marker } from "./key-file.ts";
+import { keySavedAt, type Marker } from "./key-file.ts";
 import { findLeftovers } from "./leftovers.ts";
+import { reachesListener } from "./listener-address.ts";
 import { SERVER_URL } from "./mcp-entry.ts";
+import { findCodexApp } from "./process-info.ts";
+import { readiness, type Facts } from "./readiness.ts";
 import { helperIsCurrent } from "./refresh-helper.ts";
-import { readError, readPending } from "./waiter-files.ts";
+import { readError, readMark, readPending } from "./waiter-files.ts";
 import { pluginVersion } from "./waiter.ts";
 import { listWaiters, type WaiterStatus } from "./waiters.ts";
 
@@ -23,29 +28,54 @@ export function main(args: string[]): Promise<number> {
     if (agent.kind === "none") return console.log(notConnected(folder, agent.connectedAbove));
 
     const { agentId } = agent;
-    const [state, key, loaded, cli, codex] = await Promise.all([
+    const [state, key, loaded, hooks, cli, codex] = await Promise.all([
       readAgentState(agentId, 10_000),
       checkKey(agent.key),
       codexLoadsEntry(folder),
+      readHookTrust(folder),
       cliVersion(),
       programVersion("codex", OLDEST_CODEX),
     ]);
     const sandboxed = inSandbox(key !== "unknown");
+    const listener = state.kind !== "ok" ? "unknown" : state.listener ? "running" : sandboxed ? "unknown" : "stopped";
+    // Without an answer from Inbots this computer may be offline, which says nothing about the address.
+    const address = state.kind !== "ok" || state.address === undefined ? "unknown" : (await reachesListener(state.address.url, agentId)) ? "works" : key === "unknown" ? "unknown" : "dead";
+    const thread = process.env.CODEX_THREAD_ID;
     const left = findLeftovers(folder); // may be nearer than the connected folder
     const lines: [string, string][] = [
       ["Folder", agent.folder],
       ...(left?.marker === undefined ? [] : [["Unfinished", `in ${left.folder}: ${halfway(left.marker)}`] as [string, string]]),
       ["Agent", agentLine(agentId, state)],
       ["Key", KEY_LINES[key](agentId)],
-      ["Tools", agent.kind === "no-mcp-entry" ? `not loaded: the Inbots entry in .codex/config.toml is missing or was changed. Remove what is left of it, then type $inbots:connect ${agentId}.` : toolsLine(loaded)],
+      ["Tools", agent.kind === "no-mcp-entry" ? `not loaded: the Inbots entry in .codex/config.toml is missing or was changed. Delete what is left of it, then type $inbots:connect ${agentId}.` : toolsLine(loaded)],
       ["Listener", listenerLine(state, sandboxed)],
+      ...(listener === "running" ? [["Address", ADDRESS_LINES[address]] as [string, string]] : []),
       ["Waiting", waitingLine(agentId, state)],
+      ["Hooks", HOOK_LINES[hooks]],
       ...waiterLines(agentId, agent.folder, sandboxed),
       ["Inbots CLI", cliLine(cli)],
       ["Codex", codexLine(codex)],
       ...(helperIsCurrent() ? [] : [["Helper", "an older copy is in use, or none. It's replaced at the next session's first prompt."] as [string, string]]),
     ];
-    console.log(lines.map(([name, text]) => `${`${name}:`.padEnd(12)}${text}`).join("\n"));
+    const end = readiness({
+      agentId,
+      config: join(agent.folder, ".codex", "config.toml"),
+      app: findCodexApp(),
+      cliProblem: cliProblem(cli),
+      key,
+      tools: agent.kind === "no-mcp-entry" ? "no-entry" : loaded === undefined ? "unknown" : loaded ? "loaded" : "not-loaded",
+      agent: state.kind,
+      listener,
+      address,
+      listensOn: state.kind === "ok" ? state.address : undefined,
+      hooks,
+      currentKey: hasCurrentKey(agentId, agent.folder, thread),
+      thread,
+      wakes: wokenChat(agentId, thread, sandboxed),
+      waitingFails: readError(agentId)?.cause,
+      command: terminalCommand("status", "--folder", folder),
+    });
+    console.log(`${lines.map(([name, text]) => `${`${name}:`.padEnd(12)}${text}`).join("\n")}\n\n${end}`);
   });
 }
 
@@ -108,6 +138,37 @@ function listenerLine(state: AgentState, sandboxed: boolean): string {
   return sandboxed ? `${NO_CHECK} from here. Run status in a terminal.` : "not running. In a terminal run: inbots listen --url <your public URL>";
 }
 
+const ADDRESS_LINES: Record<Facts["address"], string> = {
+  works: "reaches a listener",
+  dead: "doesn't reach the listener",
+  unknown: NO_CHECK,
+};
+
+const HOOK_LINES: Record<HookTrust, string> = {
+  approved: "approved",
+  "not-approved": "not approved",
+  changed: "changed since you approved them",
+  off: "switched off",
+  unknown: NO_CHECK,
+};
+
+// A chat loads its tools, with the key, when it starts or is opened again. Its id begins with the time it started.
+// ponytail: Codex may run the hook for a chat that was opened again only at its next prompt. A new key in between looks
+// fine here; the time at which Codex opened the chat would tell.
+function hasCurrentKey(agentId: string, folder: string, thread: string | undefined): boolean | undefined {
+  if (thread === undefined) return true;
+  const startedAt = /^[0-9a-f]{8}-[0-9a-f]{4}-7/.test(thread) ? Number.parseInt(thread.slice(0, 13).replace("-", ""), 16) : undefined;
+  const loadedAt = readMark(agentId, thread)?.reopenedAt ?? startedAt;
+  return loadedAt === undefined ? undefined : loadedAt >= keySavedAt(folder);
+}
+
+function wokenChat(agentId: string, thread: string | undefined, sandboxed: boolean): Facts["wakes"] {
+  const waiter = listWaiters(agentId).find(({ listening }) => listening);
+  if (waiter === undefined) return "none";
+  if (waiter.state === "running") return waiter.leftBehind && waiter.thread !== thread ? "closed" : { thread: waiter.thread };
+  return waiter.state === "cant-check" || sandboxed ? "unknown" : "none";
+}
+
 function waitingLine(agentId: string, state: AgentState): string {
   if (state.kind !== "ok") return NO_CHECK;
   const count = state.waiting + readPending(agentId).length;
@@ -120,7 +181,7 @@ function waiterLines(agentId: string, folder: string, sandboxed: boolean): [stri
   // after an update it doesn't run them until the user approves them, which an open session doesn't offer.
   const updated = waiters.length > 0 && !waiters.some((waiter) => waiter.pluginVersion === pluginVersion());
   const lines = waiters.map((waiter) => waiterLine(waiter, updated, sandboxed));
-  if (lines.length === 0) lines.push("not running. Send a prompt in Codex to start it. If it stays like this, type /hooks and approve the Inbots hooks.");
+  if (lines.length === 0) lines.push("not running");
   const error = readError(agentId);
   if (error !== undefined) lines.push(`failing since ${error.since}: ${error.cause}`);
   return lines.map((line) => ["Waiter", line]);

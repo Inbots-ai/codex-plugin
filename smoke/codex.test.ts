@@ -1,14 +1,16 @@
 // Real Codex (the version `npm run tools` installs) in a fresh home, without a sign-in and without a model.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { readHookTrust } from "../scripts/hook-trust.ts";
 import { ENTRY } from "../scripts/mcp-entry.ts";
 import { refreshHelper } from "../scripts/refresh-helper.ts";
+import { installPrograms } from "../tests/support/fake-programs.ts";
 import { FAKE_KEY, connect, makeLayouts, tempDir } from "../tests/support/folder-layouts.ts";
 import { useHome } from "../tests/support/home.ts";
 import { makeCodexHome } from "./support/codex.ts";
@@ -39,6 +41,54 @@ test("the repo installs as a marketplace and as a plugin", () => {
   codex(["plugin", "marketplace", "add", REPO]);
   codex(["plugin", "add", "inbots@inbots"]);
   assert.match(codex(["plugin", "list"]), /inbots@inbots\s+installed, enabled/);
+});
+
+// Changes the saved approvals through Codex itself, as its hooks screen does.
+async function saveHooks(change: (hook: { currentHash: string }) => object): Promise<void> {
+  const app = spawn(process.execPath, [CODEX, "app-server"], { cwd: base, stdio: ["pipe", "pipe", "ignore"], timeout: 60_000 });
+  const closed = new Promise((resolve) => app.on("close", resolve));
+  const send = (message: object) => app.stdin.write(`${JSON.stringify(message)}\n`);
+  let rest = "";
+  let answer: unknown;
+  app.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    const lines = (rest += chunk).split("\n");
+    rest = lines.pop()!;
+    for (const { id, result, error } of lines.filter(Boolean).map((line) => JSON.parse(line))) {
+      if (id === 2) {
+        const value = Object.fromEntries(result.data[0].hooks.map((hook: { key: string; currentHash: string }) => [hook.key, change(hook)]));
+        send({ id: 3, method: "config/batchWrite", params: { edits: [{ keyPath: "hooks.state", mergeStrategy: "upsert", value }] } });
+      } else if (id === 3) {
+        answer = error ?? result.status;
+        app.stdin.end();
+      }
+    }
+  });
+  send({ id: 1, method: "initialize", params: { clientInfo: { name: "inbots-smoke", version: "0" } } });
+  send({ method: "initialized" });
+  send({ id: 2, method: "hooks/list", params: { cwds: [base] } });
+  await closed;
+  assert.equal(answer, "ok");
+}
+
+test("Codex tells whether the user has approved the plugin's hooks", { timeout: 240_000 }, async () => {
+  const before = { PATH: process.env.PATH, Path: process.env.Path };
+  Object.assign(process.env, installPrograms(join(base, "bin"), { codex: `import(${JSON.stringify(pathToFileURL(CODEX).href)});` }));
+  const trust = () => readHookTrust(base, 60_000);
+  try {
+    assert.equal(await trust(), "not-approved");
+    await saveHooks(({ currentHash }) => ({ trusted_hash: currentHash }));
+    assert.equal(await trust(), "approved");
+    await saveHooks(() => ({ enabled: false }));
+    assert.equal(await trust(), "off");
+    const { version } = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"));
+    appendFileSync(join(codexHome, "plugins", "cache", "inbots", "inbots", version, "scripts", "main.mjs"), "\n");
+    assert.equal(await trust(), "changed");
+  } finally {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
 
 test("Codex loads our entry in exactly the folder layouts we expect", () => {

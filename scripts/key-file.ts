@@ -2,7 +2,7 @@
 // Before connect and create ask Inbots for a key, they leave a marker next to it: Codex can kill them at any moment,
 // and Inbots shows a new key only once. The marker tells status what was going on. The key goes into the marker first,
 // which is then renamed, so half a key file never exists.
-import { mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { KEY_FILE } from "./mcp-headers.mjs";
 
@@ -51,6 +51,9 @@ export function saveKey(folder: string, agentId: string, key: string): void {
   writeFileSync(markerPath(folder), `${JSON.stringify({ agentId, key }, null, 2)}\n`, { mode: 0o600 });
   renameSync(markerPath(folder), join(folder, KEY_FILE));
 }
+
+// When the folder was connected, in milliseconds. 0 without a key file.
+export const keySavedAt = (folder: string): number => statSync(join(folder, KEY_FILE), { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
 // Throws before it deletes anything when the folder can't be written.
 export function removeKeyFile(folder: string): void {
