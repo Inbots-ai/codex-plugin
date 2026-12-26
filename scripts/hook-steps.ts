@@ -17,7 +17,7 @@ export function hookSteps(trust: Exclude<HookTrust, "approved" | "unknown">, app
   }
   // /hooks can't approve these in a chat that was open during the change.
   if (trust === "changed") return ["Quit Codex and start it again in this folder", 'Choose "Trust all and continue"'];
-  return ["Type /hooks", "Press t to trust them. This also trusts any other hooks waiting for your review."];
+  return ["Type /hooks", "Press t to trust them. This also trusts any other hooks waiting for your review.", "Press Esc to close the list"];
 }
 
 // Both lists, each with its app's name, when they differ and we can't tell which app the user is in.

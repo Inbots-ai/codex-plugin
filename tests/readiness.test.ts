@@ -17,7 +17,7 @@ test("ready, and which chat new mail wakes", () => {
 
 test("hooks that aren't approved: the steps of the app the user is in, or of both", () => {
   const cause = "Not ready: new mail can't wake Codex yet, because the Inbots hooks aren't approved.\n";
-  const terminal = '1. Type /hooks\n2. Press t to trust them. This also trusts any other hooks waiting for your review.\n3. Send any message, for example "hi"';
+  const terminal = '1. Type /hooks\n2. Press t to trust them. This also trusts any other hooks waiting for your review.\n3. Press Esc to close the list\n4. Send any message, for example "hi"';
   const desktop = '1. Open Settings, then Hooks (in the left menu, under Coding)\n2. Click Inbots, and turn on all three: SessionStart, SessionEnd and Stop\n3. Come back to this chat and send any message, for example "hi"';
   assert.equal(says({ hooks: "not-approved" }), cause + terminal);
   assert.equal(says({ hooks: "not-approved", app: "desktop" }), cause + desktop);
@@ -45,7 +45,7 @@ test("the first thing that's missing, in the order in which the user can fix it"
     assert.match(text, pattern);
   });
   assert.match(says({ tools: "no-entry" }), /is missing or was changed\.\n1\. Open \/project\/\.codex\/config\.toml and delete the part that starts with \[mcp_servers\.inbots\]/);
-  assert.match(says({ wakes: "none", hooks: "unknown" }), /couldn't be checked\.\n1\. Type \/hooks\n2\. Press t .*\n3\. Send any message.*\n4\. Type \$inbots:status$/);
+  assert.match(says({ wakes: "none", hooks: "unknown" }), /couldn't be checked\.\n1\. Type \/hooks\n2\. Press t .*\n3\. Press Esc.*\n4\. Send any message.*\n5\. Type \$inbots:status$/);
   assert.match(says({ hooks: "changed" }), /changed since you approved them.*\n1\. Quit Codex.*\n2\. Choose "Trust all and continue"/);
 });
 
