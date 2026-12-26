@@ -92,8 +92,8 @@ approval required" after each turn, but `/hooks` can't approve them there.
    codex plugin marketplace remove inbots
    ```
 
-If you removed the plugin first, delete `.codex/inbots-key.local.json` in each connected folder, and the
-`[mcp_servers.inbots]` part of its `.codex/config.toml`. The background process then stops by itself.
+If you removed the plugin first, delete `.codex/inbots-key.local.json` in each connected folder, and every part of its
+`.codex/config.toml` whose heading starts with `[mcp_servers.inbots`. The background process then stops by itself.
 
 ## Contributing
 
