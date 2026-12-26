@@ -1,6 +1,6 @@
 {
   "name": "inbots",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Connect this Codex project to an Inbots agent: its inbox over MCP, and new mail wakes the session.",
   "author": { "name": "Inbots" },
   "homepage": "https://github.com/Inbots-ai/codex-plugin",
