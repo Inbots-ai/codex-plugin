@@ -35,7 +35,7 @@ const asked: string[] = []; // everything the model was sent, one entry per requ
 let undoHome: () => void;
 let model: ReturnType<typeof createServer>;
 let release: Promise<void> | undefined; // the model answers only after this
-let inbots: ReturnType<typeof createServer>;
+let waiterInbots: ReturnType<typeof createServer>;
 let unhandled = 1; // messages that wait for the agent on Inbots, for the waiter's question
 let questions = 0;
 let env: NodeJS.ProcessEnv;
@@ -51,7 +51,7 @@ before(async () => {
   connect(project, AGENT);
   setUpAgent();
   model = await startModel();
-  inbots = await startInbots();
+  waiterInbots = await startWaiterInbots();
   const port = (model.address() as AddressInfo).port;
   writeFileSync(join(codexHome, "config.toml"), `model = "stand-in"
 model_provider = "stand-in"
@@ -85,7 +85,7 @@ after(async () => {
     }
   }
   model?.close();
-  inbots?.close();
+  waiterInbots?.close();
   undoHome();
 });
 
@@ -301,7 +301,7 @@ async function startModel(): Promise<ReturnType<typeof createServer>> {
 }
 
 // Stands in for the Inbots server, which must not see the fake key. Every Node program that Codex starts is led here.
-async function startInbots(): Promise<ReturnType<typeof createServer>> {
+async function startWaiterInbots(): Promise<ReturnType<typeof createServer>> {
   const http = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
