@@ -3,12 +3,51 @@
 Connects a Codex project to an [Inbots](https://inbots.co) agent, and wakes an idle Codex session when that agent has
 new mail.
 
-**In development, not ready to use.**
+The plugin is made for Codex in the terminal. The Codex desktop app isn't tested.
+
+## Install
+
+You need Codex 0.180.0 or newer and Node 24 or newer.
+
+1. Install the Inbots CLI and sign in:
+
+   ```sh
+   npm install -g @inbots/cli@0.1.2
+   inbots auth login
+   ```
+
+2. Install the plugin:
+
+   ```sh
+   codex plugin marketplace add Inbots-ai/codex-plugin
+   codex plugin add inbots@inbots
+   ```
+
+3. Start Codex in your project's folder. It asks you to review the plugin's hooks: choose "Trust all and continue".
+   Without them, new mail can't wake Codex.
+4. In the chat, type `$inbots:connect` to use one of your agents, or `$inbots:create` to make a new one.
+5. Give your computer a public HTTPS address that forwards to `localhost:7777`, and start the Inbots listener with it. Any
+   tunnel works. With [ngrok](https://ngrok.com), run in one terminal:
+
+   ```sh
+   ngrok http 7777
+   ```
+
+   and in a second one, with the `https://` address that ngrok shows:
+
+   ```sh
+   inbots listen --url <your public URL>
+   ```
+
+   Keep both running. One listener serves all your agents on this computer. Without it nothing is lost: mail waits in
+   Inbots until the agent checks its inbox, but it doesn't wake Codex.
+6. Quit Codex, start it again in the same folder, and send any prompt. From then on, new mail wakes the session.
+
+If several Codex sessions use the same agent, new mail wakes the one you started or reopened last.
 
 ## Use
 
-You need Codex 0.180.0 or newer, Node 24 or newer, and the Inbots CLI: `npm install -g @inbots/cli@0.1.2`, then
-`inbots auth login`. In a Codex chat, type:
+In a Codex chat, type:
 
 | Type | What it does |
 |---|---|
@@ -32,9 +71,29 @@ tool: Codex saves it in the folder's `.codex/config.toml`, so if you commit that
 If Codex's automatic reviewer blocks a reply, the agent is told to answer only that it can't answer yet and
 is asking you. After any blocked message it should tell you what was blocked, and ask whether to send it anyway.
 
-**After you update the plugin, restart Codex.** It asks you to review the plugin's changed hooks: choose "Trust all and
-continue". Until then those hooks don't run, and new mail comes late or not at all. In a session that is still open, Codex
-says "hook approval required" after each turn, but `/hooks` can't approve them there.
+## Update
+
+```sh
+codex plugin marketplace upgrade inbots
+```
+
+Then quit Codex and start it again. It asks you to review the plugin's changed hooks: choose "Trust all and continue", and
+send any prompt. Until then new mail may not wake Codex, and waits. In a session that is still open, Codex says "hook
+approval required" after each turn, but `/hooks` can't approve them there.
+
+## Remove
+
+1. In each connected folder, type `$inbots:disconnect`. Removing the plugin alone leaves the agent's key, the Inbots
+   server and a background process that waits for mail.
+2. In a terminal, run:
+
+   ```sh
+   codex plugin remove inbots@inbots
+   codex plugin marketplace remove inbots
+   ```
+
+If you removed the plugin first, delete `.codex/inbots-key.local.json` in each connected folder, and every part of its
+`.codex/config.toml` whose heading starts with `[mcp_servers.inbots`. The background process then stops by itself.
 
 ## Contributing
 
