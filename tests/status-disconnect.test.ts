@@ -42,7 +42,7 @@ test("status when all is well, line by line; it changes nothing and asks two thi
   runner.server.requests = [];
   claimThreadLock(AGENT.id, "t1", lock(folder));
   takeListener(AGENT.id, { pid: 999999, startedAt: "x", thread: "t1" });
-  writeMark(AGENT.id, "t1", "SessionStart", { newest: true, reopened: true });
+  writeMark(AGENT.id, "t1", "SessionStart", { newest: true, loadedAt: Date.now() + 1000 });
   const was = snapshot(folder);
   assert.deepEqual(await runner.run(folder, ["status"], {}, { CODEX_THREAD_ID: "t1" }), {
     code: 0,
@@ -148,10 +148,10 @@ test("status ends with what's missing, or with the chat that new mail wakes", as
   // Its tools have the key from before the folder was connected again, whether or not a hook ran in it since.
   const old = chat(Date.now() - 60_000);
   for (const event of ["SessionStart", "Stop"] as const) {
-    writeMark("agent_ready", old, event, { newest: true });
+    writeMark("agent_ready", old, event, { newest: event === "SessionStart", loadedAt: Date.now() - 60_000 });
     assert.match(await end({}, old), /^Not ready: this chat started before the folder got its current key/);
   }
-  writeMark("agent_ready", old, "SessionStart", { newest: true, reopened: true });
+  writeMark("agent_ready", old, "SessionStart", { newest: true, loadedAt: Date.now() + 1000 });
   writeMark("agent_ready", old, "Stop");
   assert.match(await end({}, old), /^New mail wakes another chat/);
 

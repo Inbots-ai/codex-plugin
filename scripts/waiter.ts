@@ -5,7 +5,9 @@
 // With several sessions on one agent, only the listener takes events and rings. The others stand by.
 import { readFileSync } from "node:fs";
 import { anythingWaiting } from "./anything-waiting.ts";
+import { hasCurrentKey } from "./chat-key.ts";
 import { readFolderAgent, type FolderAgent } from "./folder-agent.ts";
+import { keySavedAt } from "./key-file.ts";
 import { readProcess, sameProcess, type ProcessId, type ReadProcess } from "./process-info.ts";
 import { runProgram } from "./run-program.ts";
 import {
@@ -35,6 +37,7 @@ export type WaiterDeps = {
   run: typeof runProgram;
   anythingWaiting: typeof anythingWaiting;
   readAgent: (cwd: string) => FolderAgent;
+  keySavedAt: typeof keySavedAt;
   read: ReadProcess;
   kill: (pid: number) => void;
   stop: AbortSignal;
@@ -81,9 +84,15 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
         if (events !== undefined && !hung && d.now() - events.since >= CHECK_MS) works("events"); // still waiting
         else showError(false);
       }
-      onMark(readMark(agentId, thread));
+      const mark = readMark(agentId, thread);
+      onMark(mark);
       if (ended !== undefined ? await sessionIsOver(ended, checks) : false) return;
-      if (ended === undefined && agent.kind === "ok") becomeListener(checks);
+      if (ended === undefined && agent.kind === "ok") {
+        // Without working tools the chat could do nothing with the mail. It stays on disk for the next chat. After a Codex
+        // restart (`ended`) the tools are loaded anew, and no hook has said so yet.
+        if (hasCurrentKey(mark, thread, d.keySavedAt(agent.folder)) === false) releaseListener(agentId, me);
+        else becomeListener(checks);
+      }
       if (isListener() && agent.kind === "ok") {
         // After the one notice of an ended session, events stay on disk for the next one.
         if (events === undefined && ended?.rungFor === undefined && d.now() >= eventsRetryAt) startEvents(agent.key);
@@ -364,6 +373,7 @@ export async function main([agentId, thread, cwd, startedBy]: string[]): Promise
       run: runProgram,
       anythingWaiting,
       readAgent: readFolderAgent,
+      keySavedAt,
       read: readProcess,
       kill: (pid) => void process.kill(pid, "SIGTERM"),
       stop: stop.signal,

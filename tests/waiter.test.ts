@@ -46,6 +46,7 @@ function makeWorld() {
     unstick: [] as (() => void)[], // ends the stuck calls, one each
     rings: [] as { thread: string; text: string }[],
     keys: [] as (string | undefined)[],
+    keySavedAt: 0,
     left: async () => true, // Inbots' answer: does anything still wait for the agent?
     questions: [] as string[], // the key of each time that it was asked
     agent: { kind: "ok", folder: FOLDER, agentId: AGENT, key: FAKE_KEY } as FolderAgent,
@@ -66,6 +67,7 @@ function makeWorld() {
         sleep: clock.sleep,
         run,
         readAgent: () => w.agent,
+        keySavedAt: () => w.keySavedAt,
         read: (other: number, timeoutMs?: number) => w.read(other, timeoutMs),
         anythingWaiting: (key: string) => (w.questions.push(key), w.left()),
         kill: (other: number) => waitersByPid.get(other)?.abort(),
@@ -236,6 +238,74 @@ test("another session takes over, or the waiter is stopped, during the question:
   startSession("t2");
   await seconds(10);
   assert.deepEqual(world.rings.map(({ thread }) => thread), ["t1", "t2"]);
+});
+
+// Its id begins with the time it started, as Codex makes them.
+const chat = (startedAt: number) => `${startedAt.toString(16).padStart(12, "0").replace(/(.{8})/, "$1-")}-7000-8000-000000000000`;
+
+test("a chat from before the folder was connected isn't woken; the next chat gets the mail, once", async () => {
+  const old = chat(world.clock.now());
+  await seconds(60);
+  world.keySavedAt = world.clock.now(); // connected in the old chat, whose turn then ends
+  world.waiting.push(MESSAGE);
+  writeMark(AGENT, old, "Stop");
+  world.start(old, { newest: false });
+  await seconds(30);
+  assert.deepEqual([world.rings, world.waiting.length, readListener(AGENT)], [[], 1, undefined]);
+
+  const next = chat(world.clock.now());
+  writeMark(AGENT, next, "SessionStart", { newest: true, loadedAt: world.clock.now() });
+  world.start(next);
+  await seconds(30);
+  assert.deepEqual(world.rings.map(({ thread }) => thread), [next]);
+});
+
+test("the key changes: a chat with the old one stops taking mail, until Codex opens it again", async () => {
+  const mine = chat(world.clock.now());
+  writeMark(AGENT, mine, "SessionStart", { newest: true, loadedAt: world.clock.now() });
+  world.start(mine);
+  await seconds(10);
+  assert.equal(readListener(AGENT)?.thread, mine);
+  world.agent = { kind: "ok", folder: FOLDER, agentId: AGENT, key: "new key" };
+  world.keySavedAt = world.clock.now();
+  await seconds(10);
+  world.arrive(MESSAGE);
+  await seconds(10);
+  assert.deepEqual([world.rings, world.waiting.length, readListener(AGENT)], [[], 1, undefined]);
+  writeMark(AGENT, mine, "SessionStart", { newest: true, loadedAt: world.clock.now() });
+  await seconds(5);
+  assert.equal(world.rings.length, 1);
+});
+
+test("a chat that may have working tools is woken: a mark from version 0.1.0, or an id without a time", async () => {
+  const old = chat(world.clock.now());
+  world.keySavedAt = world.clock.now() + 1000;
+  for (const thread of [old, "t1"]) {
+    writeMark(AGENT, thread, "SessionStart", { newest: true });
+    world.start(thread);
+    await seconds(5);
+    world.arrive(MESSAGE);
+    await seconds(5);
+    assert.equal(world.rings.at(-1)?.thread, thread);
+  }
+});
+
+test("a new key, then a Codex restart: the chat's tools are loaded anew, so it's woken before any hook ran", async () => {
+  const mine = chat(world.clock.now());
+  const server = { pid: 1, startedAt: "server" };
+  writeMark(AGENT, mine, "SessionStart", { newest: true, loadedAt: world.clock.now(), server });
+  world.start(mine);
+  await seconds(10);
+  world.keySavedAt = world.clock.now();
+  await seconds(10);
+  assert.equal(readListener(AGENT), undefined);
+  writeMark(AGENT, mine, "SessionEnd", { server });
+  await seconds(2);
+  world.alive.delete(1);
+  await seconds(30);
+  world.arrive(MESSAGE);
+  await seconds(5);
+  assert.equal(world.rings.length, 1);
 });
 
 test("an interrupted or failed turn runs no Stop: the next ring comes after 10 minutes", async () => {
