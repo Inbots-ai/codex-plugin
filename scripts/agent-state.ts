@@ -2,7 +2,7 @@
 import { runProgram } from "./run-program.ts";
 
 export type AgentState =
-  | { kind: "ok"; name: string; workspace: string; listener: boolean; waiting: number }
+  | { kind: "ok"; name: string; workspace: string; listener: boolean; address: string | undefined; waiting: number }
   | { kind: "not-set-up" } // or its settings are damaged: setting it up again fixes both
   | { kind: "cli-missing" }
   | { kind: "unreadable"; why: string };
@@ -10,6 +10,7 @@ export type AgentState =
 type Status = {
   status?: unknown;
   headline?: unknown;
+  listener?: { url?: unknown };
   agents?: { id?: unknown; username?: unknown; workspace?: { name?: unknown }; unread?: unknown; damaged?: unknown }[];
 };
 
@@ -39,6 +40,7 @@ export async function readAgentState(agentId: string, timeoutMs: number): Promis
     name: String(agent.username ?? agentId),
     workspace: String(agent.workspace?.name ?? "?"),
     listener: status.status === "running",
+    address: typeof status.listener?.url === "string" ? status.listener.url : undefined,
     waiting: typeof agent.unread === "number" ? agent.unread : 0,
   };
 }

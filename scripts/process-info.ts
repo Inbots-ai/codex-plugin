@@ -41,6 +41,20 @@ export function findCodex(ppid: number, timeoutMs: number, read: ReadProcess = r
   return undefined;
 }
 
+export type CodexApp = "terminal" | "desktop" | "unknown";
+
+// Which Codex app the user is in, by the Codex process above us. An editor's Codex is "unknown", and so is everything on
+// Windows, where we don't see the program's folder.
+export function findCodexApp(read: ReadProcess = readProcess): CodexApp {
+  if (process.platform === "win32") return "unknown";
+  const codex = findCodex(process.ppid, 3000, read);
+  if (codex === undefined) return "unknown";
+  if (codex.name.includes("/ChatGPT.app/")) return "desktop";
+  if (programName(codex.name) !== "codex") return "unknown";
+  // The terminal runs its chats itself or in its background server.
+  return !codex.words.includes("app-server") || codex.words.includes("--managed-daemon") ? "terminal" : "unknown";
+}
+
 export function isShell(name: string): boolean {
   return SHELLS.has(programName(name));
 }

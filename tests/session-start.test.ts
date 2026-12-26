@@ -4,7 +4,7 @@ import { ON_REFUSAL, message, type Facts } from "../scripts/session-start.ts";
 
 const facts: Facts = {
   agentId: "a1",
-  state: { kind: "ok", name: "bot", workspace: "Team", listener: true, waiting: 2 },
+  state: { kind: "ok", name: "bot", workspace: "Team", listener: true, address: undefined, waiting: 2 },
   hasTools: true,
   oneShot: false,
   pending: 1,
@@ -34,7 +34,7 @@ test("a message that Codex refuses: the sender gets one fixed line, or the mail 
 
 test("each thing that keeps mail from waking the session is named", () => {
   const says = (changed: Partial<Facts>, pattern: RegExp) => assert.match(message({ ...facts, ...changed }), pattern);
-  says({ state: { kind: "ok", name: "bot", workspace: "Team", listener: false, waiting: 0 } }, /listener isn't running/);
+  says({ state: { kind: "ok", name: "bot", workspace: "Team", listener: false, address: undefined, waiting: 0 } }, /listener isn't running/);
   says({ state: { kind: "not-set-up" } }, /isn't set up on this machine.*\binbots agent setup --agent a1$/m);
   says({ state: { kind: "cli-missing" } }, /inbots command isn't on PATH/);
   says({ state: { kind: "unreadable", why: "it broke" } }, /it broke/);

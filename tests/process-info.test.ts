@@ -5,7 +5,7 @@ import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { findCodex, isShell, parseProc, parsePs, parseWindows, readProcess, sameProcess, type ProcessInfo, type Reading } from "../scripts/process-info.ts";
+import { findCodex, findCodexApp, isShell, parseProc, parsePs, parseWindows, readProcess, sameProcess, type ProcessInfo, type Reading } from "../scripts/process-info.ts";
 import { tempDir } from "./support/folder-layouts.ts";
 
 const MODULE = new URL("../scripts/process-info.ts", import.meta.url).href;
@@ -85,4 +85,14 @@ test("findCodex: the first process above the hook that isn't a shell, within the
 test("shells", () => {
   for (const name of ["/bin/zsh", "-bash", "cmd.exe", "C:\\Windows\\PowerShell.exe"]) assert.equal(isShell(name), true, name);
   for (const name of ["codex", "node", "/x/shell/codex"]) assert.equal(isShell(name), false, name);
+});
+
+test("which Codex app the user is in", { skip: process.platform === "win32" }, () => {
+  const app = (name: string, ...words: string[]) => findCodexApp(() => ({ pid: 1, ppid: 0, startedAt: "x", name, words }));
+  assert.equal(app("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", "app-server"), "desktop");
+  assert.equal(app("/opt/homebrew/bin/codex"), "terminal");
+  assert.equal(app("codex", "app-server", "--managed-daemon"), "terminal");
+  assert.equal(app("codex", "app-server"), "unknown", "an editor");
+  assert.equal(app("login"), "unknown");
+  assert.equal(findCodexApp(() => "cant-read"), "unknown");
 });
