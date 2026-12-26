@@ -41,8 +41,16 @@ export async function startModel(reply: (request: string) => Reply) {
   return { bodies, port: (http.address() as AddressInfo).port, stop: () => void http.close() };
 }
 
+// Creates the CODEX_HOME, with a folder where Codex wants to open a lock file before it copies github.com/openai/plugins
+// into .tmp/plugins. So it logs a warning and leaves that out. Codex 0.180.0 has no setting for this that keeps plugins and
+// hooks on. The copy is made with git, which goes on when Codex ends: it then looks like a process that the plugin left
+// behind, and still writes into the test's folder while that is being deleted.
+export function makeCodexHome(codexHome: string): void {
+  mkdirSync(join(codexHome, ".tmp", "plugins.sync.lock"), { recursive: true });
+}
+
 export function writeCodexConfig(codexHome: string, port: number, trusted: string[]): void {
-  mkdirSync(codexHome, { recursive: true });
+  makeCodexHome(codexHome);
   writeFileSync(join(codexHome, "config.toml"), `model = "stand-in"
 model_provider = "stand-in"
 [model_providers.stand-in]

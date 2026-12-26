@@ -11,6 +11,7 @@ import { ENTRY } from "../scripts/mcp-entry.ts";
 import { refreshHelper } from "../scripts/refresh-helper.ts";
 import { FAKE_KEY, connect, makeLayouts, tempDir } from "../tests/support/folder-layouts.ts";
 import { useHome } from "../tests/support/home.ts";
+import { makeCodexHome } from "./support/codex.ts";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const CODEX = join(REPO, "node_modules", "@openai", "codex", "bin", "codex.js");
@@ -21,7 +22,7 @@ let restore: () => void;
 
 before(() => {
   mkdirSync(home);
-  mkdirSync(codexHome);
+  makeCodexHome(codexHome);
   restore = useHome(home);
   process.env.CODEX_HOME = codexHome;
 });
