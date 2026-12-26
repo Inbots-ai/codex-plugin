@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 import { refreshHelper } from "../scripts/refresh-helper.ts";
 import { readProcess } from "../scripts/process-info.ts";
 import { listWaiters, stopWaiters } from "../scripts/waiters.ts";
-import { readError, readMark } from "../scripts/waiter-files.ts";
+import { readError, readMark, readPending, removePending } from "../scripts/waiter-files.ts";
 import { installPrograms } from "../tests/support/fake-programs.ts";
 import { FAKE_KEY, connect, tempDir } from "../tests/support/folder-layouts.ts";
 import { useHome } from "../tests/support/home.ts";
@@ -135,6 +135,8 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
 
 // Why the last step of connect and create is a new chat (/new), and not a restart. The server stays the same all the time.
 test("a chat started after connecting has the Inbots tools and is woken by mail, without a restart", { timeout: 120_000 }, async (t) => {
+  // The test above closes its chat right after a notice. The waiter then keeps the event, to ring in the next chat too.
+  removePending(AGENT, readPending(AGENT));
   mkdirSync(newProject);
   const inbots = await startInbots(() => {});
   t.after(() => inbots.stop());
