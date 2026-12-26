@@ -1,5 +1,6 @@
 // main.mjs status: this folder's connection, line by line. It changes nothing. In Codex's sandbox the network and other
 // processes are hidden, so what can't be seen there is "couldn't check", never "not running".
+import { join } from "node:path";
 import { readAgentState, type AgentState } from "./agent-state.ts";
 import { runCommand, terminalCommand } from "./command.ts";
 import { codexLoadsEntry, refuseUnreadable } from "./connect-folder.ts";
@@ -46,7 +47,7 @@ export function main(args: string[]): Promise<number> {
       ...(left?.marker === undefined ? [] : [["Unfinished", `in ${left.folder}: ${halfway(left.marker)}`] as [string, string]]),
       ["Agent", agentLine(agentId, state)],
       ["Key", KEY_LINES[key](agentId)],
-      ["Tools", agent.kind === "no-mcp-entry" ? `not loaded: the Inbots entry in .codex/config.toml is missing or was changed. Remove what is left of it, then type $inbots:connect ${agentId}.` : toolsLine(loaded)],
+      ["Tools", agent.kind === "no-mcp-entry" ? `not loaded: the Inbots entry in .codex/config.toml is missing or was changed. Delete what is left of it, then type $inbots:connect ${agentId}.` : toolsLine(loaded)],
       ["Listener", listenerLine(state, sandboxed)],
       ...(listener === "running" ? [["Address", ADDRESS_LINES[address]] as [string, string]] : []),
       ["Waiting", waitingLine(agentId, state)],
@@ -58,6 +59,7 @@ export function main(args: string[]): Promise<number> {
     ];
     const end = readiness({
       agentId,
+      config: join(agent.folder, ".codex", "config.toml"),
       app: findCodexApp(),
       cliProblem: cliProblem(cli),
       key,
@@ -67,9 +69,9 @@ export function main(args: string[]): Promise<number> {
       address,
       listensOn: state.kind === "ok" ? state.address : undefined,
       hooks,
-      chatHasTools: !startedBeforeConnect(agentId, agent.folder, thread),
+      currentKey: hasCurrentKey(agentId, agent.folder, thread),
       thread,
-      wakes: wokenChat(agentId, sandboxed),
+      wakes: wokenChat(agentId, thread, sandboxed),
       waitingFails: readError(agentId)?.cause,
       command: terminalCommand("status", "--folder", folder),
     });
@@ -151,18 +153,20 @@ const HOOK_LINES: Record<HookTrust, string> = {
   unknown: NO_CHECK,
 };
 
-// Codex loads a chat's tools when the chat starts. A chat's id begins with its start time. An older chat that Codex has
-// opened since the folder was connected has a SessionStart mark, and the tools.
-// ponytail: a chat that was open while the agent got a new key looks fine here. Connect tells the user to start a new one.
-function startedBeforeConnect(agentId: string, folder: string, thread: string | undefined): boolean {
-  if (thread === undefined || !/^[0-9a-f]{8}-[0-9a-f]{4}-7/.test(thread) || readMark(agentId, thread)?.start !== undefined) return false;
-  return Number.parseInt(thread.slice(0, 13).replace("-", ""), 16) < keySavedAt(folder);
+// A chat loads its tools, with the key, when it starts or is opened again. Its id begins with the time it started.
+// ponytail: Codex may run the hook for a chat that was opened again only at its next prompt. A new key in between looks
+// fine here; the time at which Codex opened the chat would tell.
+function hasCurrentKey(agentId: string, folder: string, thread: string | undefined): boolean | undefined {
+  if (thread === undefined) return true;
+  const startedAt = /^[0-9a-f]{8}-[0-9a-f]{4}-7/.test(thread) ? Number.parseInt(thread.slice(0, 13).replace("-", ""), 16) : undefined;
+  const loadedAt = readMark(agentId, thread)?.reopenedAt ?? startedAt;
+  return loadedAt === undefined ? undefined : loadedAt >= keySavedAt(folder);
 }
 
-function wokenChat(agentId: string, sandboxed: boolean): Facts["wakes"] {
+function wokenChat(agentId: string, thread: string | undefined, sandboxed: boolean): Facts["wakes"] {
   const waiter = listWaiters(agentId).find(({ listening }) => listening);
   if (waiter === undefined) return "none";
-  if (waiter.state === "running") return { thread: waiter.thread };
+  if (waiter.state === "running") return waiter.leftBehind && waiter.thread !== thread ? "closed" : { thread: waiter.thread };
   return waiter.state === "cant-check" || sandboxed ? "unknown" : "none";
 }
 

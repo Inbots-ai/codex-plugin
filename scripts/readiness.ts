@@ -6,6 +6,7 @@ import type { CodexApp } from "./process-info.ts";
 
 export type Facts = {
   agentId: string;
+  config: string; // the path of the folder's config.toml
   app: CodexApp;
   cliProblem: string | undefined;
   key: "works" | "rejected" | "unknown";
@@ -16,10 +17,11 @@ export type Facts = {
   // The listener's own, for the user's next steps.
   listensOn: { url: string; port: number } | undefined;
   hooks: HookTrust;
-  chatHasTools: boolean;
-  // The chat we are in, and the one that new mail wakes.
+  // Whether this chat loaded its tools with the key that the folder has now.
+  currentKey: boolean | undefined;
+  // The chat we are in, and the one that new mail wakes. "closed": its waiter stayed after Codex quit.
   thread: string | undefined;
-  wakes: { thread: string } | "none" | "unknown";
+  wakes: { thread: string } | "closed" | "none" | "unknown";
   waitingFails: string | undefined;
   // Status, for the user's own terminal.
   command: string;
@@ -29,6 +31,7 @@ type Missing = { cause: string; steps: string[] | ((app: "terminal" | "desktop")
 
 const STATUS_STEP = "Type $inbots:status";
 const SEND_STEP = 'Send any message, for example "hi"';
+const NEW_CHAT = (app: "terminal" | "desktop") => [app === "desktop" ? "Start a new chat in this folder" : "Type /new", STATUS_STEP];
 
 export function readiness(facts: Facts): string {
   const missing = firstMissing(facts);
@@ -38,11 +41,13 @@ export function readiness(facts: Facts): string {
   }
   const { app, command, thread, wakes } = facts;
   const unchecked = firstUnchecked(facts);
+  if (unchecked === undefined && wakes === "closed") return "No open chat is sure to be woken. Open Codex in this folder and send any message.";
   if (unchecked !== undefined || typeof wakes === "string") {
     return `Can't tell yet: couldn't check ${unchecked ?? "which chat new mail wakes"}.\n1. Run this ${app === "none" ? "again" : "in a terminal"}: ${command}`;
   }
   if (thread === undefined) return `New mail wakes the chat ${wakes.thread}.`;
-  return wakes.thread === thread ? "Ready: new mail wakes this chat." : "New mail wakes another chat with this agent. To move it here, start a new chat.";
+  if (wakes.thread === thread) return "Ready: new mail wakes this chat.";
+  return `New mail wakes another chat with this agent, because only the newest chat is woken.\n${numberedSteps(app, NEW_CHAT)}`;
 }
 
 // In the order in which a user can fix them.
@@ -51,7 +56,7 @@ function firstMissing(facts: Facts): Missing | undefined {
   if (cliProblem !== undefined) return { cause: cliProblem, steps: [STATUS_STEP] };
   if (facts.key === "rejected") return { cause: "the agent's key no longer works here.", steps: [`Type $inbots:connect ${agentId}`] };
   if (facts.tools === "no-entry") {
-    return { cause: "the Inbots entry in .codex/config.toml is missing or was changed.", steps: ["Remove what is left of it", `Type $inbots:connect ${agentId}`] };
+    return { cause: "the Inbots entry in .codex/config.toml is missing or was changed.", steps: [`Open ${facts.config} and delete the part that starts with [mcp_servers.inbots], if it's still there`, `Type $inbots:connect ${agentId}`] };
   }
   if (facts.tools === "not-loaded") {
     return { cause: "Codex doesn't load this folder's Inbots tools.", steps: ["Quit Codex and start it again in this folder", "If Codex asks whether you trust this folder, say yes", STATUS_STEP] };
@@ -86,13 +91,13 @@ function firstMissing(facts: Facts): Missing | undefined {
       steps: (app) => [...hookSteps(hooks, app), app === "desktop" ? 'Come back to this chat and send any message, for example "hi"' : SEND_STEP],
     };
   }
-  if (!facts.chatHasTools) {
+  if (facts.currentKey === false) return { cause: "this chat started before the folder got its current key, so its Inbots tools don't work.", steps: NEW_CHAT };
+  if (waitingFails !== undefined) {
     return {
-      cause: "this chat started before the folder was connected, so it has no Inbots tools.",
-      steps: (app) => [app === "desktop" ? "Start a new chat in this folder" : "Type /new", STATUS_STEP],
+      cause: `waiting for new mail fails: ${waitingFails}`,
+      steps: ["Wait a minute; the plugin tries again by itself", STATUS_STEP, "If it still says this, quit Codex, start it again in this folder and send any message"],
     };
   }
-  if (waitingFails !== undefined) return { cause: `waiting for new mail fails: ${waitingFails}`, steps: ["Fix that", STATUS_STEP] };
   if (facts.wakes === "none") return { cause: "no chat is waiting for new mail yet.", steps: [`In Codex, in this folder: ${SEND_STEP.replace("Send", "send")}`, STATUS_STEP] };
   return undefined;
 }
@@ -103,5 +108,6 @@ function firstUnchecked(facts: Facts): string | undefined {
   if (facts.listener === "unknown") return "the Inbots listener";
   if (facts.address === "unknown") return "your public address";
   if (facts.hooks === "unknown") return "whether the Inbots hooks are approved";
+  if (facts.currentKey === undefined) return "whether this chat has the folder's current key";
   return undefined;
 }

@@ -3,15 +3,16 @@ import { test } from "node:test";
 import { readiness, type Facts } from "../scripts/readiness.ts";
 
 const fine: Facts = {
-  agentId: "a1", app: "terminal", cliProblem: undefined, key: "works", tools: "loaded", agent: "ok", listener: "running",
-  address: "works", listensOn: { url: "https://x.example", port: 7777 }, hooks: "approved", chatHasTools: true, thread: "t1", wakes: { thread: "t1" }, waitingFails: undefined, command: "node main.mjs status",
+  agentId: "a1", config: "/project/.codex/config.toml", app: "terminal", cliProblem: undefined, key: "works", tools: "loaded", agent: "ok", listener: "running",
+  address: "works", listensOn: { url: "https://x.example", port: 7777 }, hooks: "approved", currentKey: true, thread: "t1", wakes: { thread: "t1" }, waitingFails: undefined, command: "node main.mjs status",
 };
 const says = (changed: Partial<Facts>) => readiness({ ...fine, ...changed });
 
 test("ready, and which chat new mail wakes", () => {
   assert.equal(says({}), "Ready: new mail wakes this chat.");
-  assert.equal(says({ wakes: { thread: "t2" } }), "New mail wakes another chat with this agent. To move it here, start a new chat.");
+  assert.equal(says({ wakes: { thread: "t2" } }), "New mail wakes another chat with this agent, because only the newest chat is woken.\n1. Type /new\n2. Type $inbots:status");
   assert.equal(says({ app: "none", thread: undefined }), "New mail wakes the chat t1.");
+  assert.equal(says({ wakes: "closed" }), "No open chat is sure to be woken. Open Codex in this folder and send any message.");
 });
 
 test("hooks that aren't approved: the steps of the app the user is in, or of both", () => {
@@ -32,8 +33,8 @@ const CAUSES: [Partial<Facts>, RegExp][] = [
   [{ listener: "stopped" }, /no Inbots listener runs/],
   [{ address: "dead" }, /public address.*\n1\. .*ngrok http 7777\n2\. If it shows another address than https:\/\/x\.example, .*--force\n3\. Type \$inbots:status$/],
   [{ hooks: "off" }, /switched off/],
-  [{ chatHasTools: false }, /started before the folder was connected.*\n1\. Type \/new\n2\. Type \$inbots:status$/],
-  [{ waitingFails: "disk full" }, /waiting for new mail fails: disk full/],
+  [{ currentKey: false }, /started before the folder got its current key.*\n1\. Type \/new\n2\. Type \$inbots:status$/],
+  [{ waitingFails: "disk full" }, /waiting for new mail fails: disk full\n1\. Wait a minute.*\n2\. Type \$inbots:status\n3\. If it still says this, quit Codex/],
   [{ wakes: "none" }, /no chat is waiting/],
 ];
 
@@ -43,7 +44,7 @@ test("the first thing that's missing, in the order in which the user can fix it"
     assert.match(text, /^Not ready: /);
     assert.match(text, pattern);
   });
-  assert.match(says({ tools: "no-entry" }), /entry in \.codex\/config\.toml is missing or was changed/);
+  assert.match(says({ tools: "no-entry" }), /is missing or was changed\.\n1\. Open \/project\/\.codex\/config\.toml and delete the part that starts with \[mcp_servers\.inbots\]/);
   assert.match(says({ hooks: "changed" }), /changed since you approved them.*\n1\. Quit Codex.*\n2\. Choose "Trust all and continue"/);
 });
 
@@ -51,6 +52,7 @@ test("what couldn't be checked is never called ready, and never hides something 
   for (const fact of ["key", "tools", "listener", "address", "hooks", "wakes"] as const) {
     assert.match(says({ [fact]: "unknown" }), /^Can't tell yet: couldn't check .+\.\n1\. Run this in a terminal: node main\.mjs status$/);
   }
+  assert.match(says({ currentKey: undefined }), /^Can't tell yet: /);
   assert.match(says({ app: "none", key: "unknown" }), /1\. Run this again: node/);
   assert.match(says({ key: "unknown", hooks: "not-approved" }), /^Not ready: /);
 });

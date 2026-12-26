@@ -42,6 +42,7 @@ test("status when all is well, line by line; it changes nothing and asks two thi
   runner.server.requests = [];
   claimThreadLock(AGENT.id, "t1", lock(folder));
   takeListener(AGENT.id, { pid: 999999, startedAt: "x", thread: "t1" });
+  writeMark(AGENT.id, "t1", "SessionStart", { newest: true, reopened: true });
   const was = snapshot(folder);
   assert.deepEqual(await runner.run(folder, ["status"], {}, { CODEX_THREAD_ID: "t1" }), {
     code: 0,
@@ -123,21 +124,35 @@ test("status ends with what's missing, or with the chat that new mail wakes", as
   runner.server.accepts = new Set([FAKE_KEY]);
 
   assert.match(await end(), /^Not ready: no chat is waiting for new mail yet\./);
-  claimThreadLock("agent_ready", "t1", lock(folder));
-  takeListener("agent_ready", { pid: 999999, startedAt: "x", thread: "t1" });
-  assert.equal(await end({}, "t1"), "Ready: new mail wakes this chat.\n");
-  assert.equal(await end({}, "t2"), "New mail wakes another chat with this agent. To move it here, start a new chat.\n");
-  assert.equal(await end(), "New mail wakes the chat t1.\n");
+  // A chat's id begins with the time it started.
+  const chat = (at: number) => `${at.toString(16).padStart(12, "0").replace(/(.{8})/, "$1-")}-7000-8000-000000000000`;
+  const mine = chat(Date.now() + 1000);
+  claimThreadLock("agent_ready", mine, lock(folder));
+  takeListener("agent_ready", { pid: 999999, startedAt: "x", thread: mine });
+  assert.equal(await end({}, mine), "Ready: new mail wakes this chat.\n");
+  assert.match(await end({}, chat(Date.now() + 2000)), /^New mail wakes another chat with this agent/);
+  assert.equal(await end(), `New mail wakes the chat ${mine}.\n`);
+  assert.match(await end({}, "an id without a time"), /^Can't tell yet: couldn't check whether this chat has the folder's current key/);
 
-  assert.match(await end({ "codex app-server": hooks("untrusted") }, "t1"), /^Not ready: .*hooks aren't approved\./);
-  assert.match(await end({ "codex app-server": hooks("modified") }, "t1"), /^Not ready: .*hooks changed/);
-  assert.match(await end({ "codex app-server": hooks("trusted", false) }, "t1"), /^Not ready: .*hooks are switched off\./);
-  assert.match(await end({ "codex app-server": { code: 1 } }, "t1"), /^Can't tell yet: couldn't check whether the Inbots hooks are approved\.\n1\. Run this in a terminal: node .*main\.mjs.* status --folder /);
+  // Codex quit, and the waiter stayed. After a Codex restart the same chat is still open.
+  writeMark("agent_ready", mine, "SessionEnd");
+  assert.equal(await end(), "No open chat is sure to be woken. Open Codex in this folder and send any message.\n");
+  assert.equal(await end({}, mine), "Ready: new mail wakes this chat.\n");
+  writeMark("agent_ready", mine, "Stop");
 
-  // A chat's id begins with its start time. This one is from 2020, before the folder was connected.
-  const old = "016f5e66-e800-7000-8000-000000000000";
-  assert.match(await end({}, old), /^Not ready: this chat started before the folder was connected/);
-  writeMark("agent_ready", old, "SessionStart", { newest: true }); // Codex opened it again since
+  assert.match(await end({ "codex app-server": hooks("untrusted") }, mine), /^Not ready: .*hooks aren't approved\./);
+  assert.match(await end({ "codex app-server": hooks("modified") }, mine), /^Not ready: .*hooks changed/);
+  assert.match(await end({ "codex app-server": hooks("trusted", false) }, mine), /^Not ready: .*hooks are switched off\./);
+  assert.match(await end({ "codex app-server": { code: 1 } }, mine), /^Can't tell yet: couldn't check whether the Inbots hooks are approved\.\n1\. Run this in a terminal: node .*main\.mjs.* status --folder /);
+
+  // Its tools have the key from before the folder was connected again, whether or not a hook ran in it since.
+  const old = chat(Date.now() - 60_000);
+  for (const event of ["SessionStart", "Stop"] as const) {
+    writeMark("agent_ready", old, event, { newest: true });
+    assert.match(await end({}, old), /^Not ready: this chat started before the folder got its current key/);
+  }
+  writeMark("agent_ready", old, "SessionStart", { newest: true, reopened: true });
+  writeMark("agent_ready", old, "Stop");
   assert.match(await end({}, old), /^New mail wakes another chat/);
 
   runner.server.tunnel = 404;
