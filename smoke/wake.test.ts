@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { delimiter, join } from "node:path";
@@ -17,6 +17,7 @@ import { readError, readMark } from "../scripts/waiter-files.ts";
 import { installPrograms } from "../tests/support/fake-programs.ts";
 import { FAKE_KEY, connect, tempDir } from "../tests/support/folder-layouts.ts";
 import { useHome } from "../tests/support/home.ts";
+import { makeCodexHome } from "./support/codex.ts";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const CODEX = join(REPO, "node_modules", "@openai", "codex", "bin", "codex.js");
@@ -37,7 +38,8 @@ let env: NodeJS.ProcessEnv;
 let server: Server;
 
 before(async () => {
-  for (const dir of [home, codexHome]) mkdirSync(dir);
+  mkdirSync(home);
+  makeCodexHome(codexHome);
   undoHome = useHome(home);
   const load = (script: string) => `import(${JSON.stringify(pathToFileURL(script).href)});`;
   env = { ...installPrograms(join(base, "bin"), { codex: load(CODEX), inbots: load(INBOTS) }), CODEX_HOME: codexHome };
@@ -121,7 +123,10 @@ test("mail wakes an idle session, also after Codex's server restarts, and a one-
 
   assert.deepEqual(await stopWaiters(AGENT, project), []);
   assert.deepEqual(listWaiters(AGENT), []);
-  assert.equal(readProcess(waiter!.pid, 30_000), "gone", "the waiter still runs");
+  // It removes its lock just before it exits, so stopWaiters can return a moment too early.
+  await until("the waiter's process is gone", () => readProcess(waiter!.pid) === "gone");
+  // Otherwise Codex's own git could be what is left. See makeCodexHome.
+  assert.deepEqual(readdirSync(join(codexHome, ".tmp")).filter((name) => /^plugins(-clone.*|\.sha)?$/.test(name)), [], "Codex copied openai/plugins");
   // Neither may anything it started, such as `inbots agent events`.
   await until("no process of the plugin is left", () => ours().length === 0, 30_000, () => ours().join("\n"));
   assert.equal(asked.join().includes(FAKE_KEY), false, "the model saw the key");
