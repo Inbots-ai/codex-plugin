@@ -23,8 +23,8 @@ test("all four skills say what to do when Codex refuses without asking the user,
     const at = points.findIndex((point) => point.includes("`sandbox_approval` is false"));
     assert.ok(at > 0, skill);
     assert.match(points[at + 1]!, /^- If the approval is refused/, skill);
-    return points[at]!;
+    assert.ok(points[at]!.includes(`Type \`/permissions\`, choose "Ask for approval", then type \`$inbots:${skill}\` again`), skill);
+    return points[at]!.replace(`$inbots:${skill}`, "");
   });
-  assert.match(rules[0]!, /`\/permissions`, choose "Ask for approval"/);
   assert.equal(new Set(rules).size, 1);
 });
