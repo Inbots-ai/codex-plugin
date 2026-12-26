@@ -184,3 +184,19 @@ test("inside Codex's sandbox: connect and disconnect change nothing, and status 
   assert.doesNotMatch(output, /Listener: +not running/);
   assert.ok(existsSync(join(project, ".codex")));
 });
+
+test("in a folder that isn't a project, Codex refuses without asking, with the words the skills look for", { timeout: 120_000 }, async () => {
+  const config = join(env.CODEX_HOME!, "config.toml");
+  const before = readFileSync(config, "utf8");
+  // Codex's terminal sets this for such a folder; its app server, which this test talks to, doesn't.
+  writeFileSync(config, `approval_policy = { granular = { sandbox_approval = false, rules = false, request_permissions = true, mcp_elicitations = true } }\n${before}`);
+  try {
+    const fresh = snapshot(project);
+    const { asked } = await type("connect", `connect --agent ${AGENT.id} --replace-key`);
+    assert.equal(asked, 0);
+    assert.match((JSON.parse(model.bodies.at(-1)!).input.at(-1) as { output: string }).output, /sandbox_approval: false/);
+    assert.deepEqual(snapshot(project), fresh);
+  } finally {
+    writeFileSync(config, before);
+  }
+});

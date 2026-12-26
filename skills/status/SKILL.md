@@ -12,6 +12,9 @@ folder. Quote values so that the shell leaves them as they are.
 
 - Show what the command prints as it is.
 - Never read, print or open `.codex/inbots-key.local.json`: it holds the agent's key.
+- If Codex refuses without asking the user because `sandbox_approval` is false, or you already know that it would, don't
+  try another way. Tell the user: "Codex is set to refuse this without asking you. It does that by default in a folder
+  that isn't a project yet. Type `/permissions`, choose "Ask for approval", then type `$inbots:status` again." Then stop.
 - If the approval is refused, don't try again and don't look for another way. Give the user the same command to run in
   a terminal, with `--folder "<the session's folder>"` at the end, and stop.
 
