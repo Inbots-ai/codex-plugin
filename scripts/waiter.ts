@@ -12,7 +12,7 @@ import { readProcess, sameProcess, type ProcessId, type ReadProcess } from "./pr
 import { runProgram } from "./run-program.ts";
 import {
   addPending, claimListener, claimThreadLock, clearError, isMe, isSafeId, readError, readListener, readMark, readPending, releaseListener,
-  releaseThreadLock, removeMark, removePending, signOfLife, takeListener, writeError, type EventKind, type Mark, type Pending,
+  releaseThreadLock, removeMark, removePending, restoreMark, signOfLife, takeListener, writeError, type EventKind, type Mark, type Pending,
 } from "./waiter-files.ts";
 
 export const TICK_MS = 1000;
@@ -51,7 +51,9 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
   const me: ProcessId = { pid: d.pid, startedAt: self.startedAt };
 
   let agent = d.readAgent(cwd);
+  const markBefore = readMark(agentId, thread);
   if (!isOurs(agent) || !(await lockThread(agent.folder))) return;
+  restoreMark(agentId, thread, markBefore);
   let key = agent.kind === "ok" ? agent.key : undefined;
 
   // What `inbots agent events` is doing. It takes events off the disk, so nothing it prints may be lost.

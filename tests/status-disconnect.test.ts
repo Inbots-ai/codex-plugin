@@ -119,14 +119,16 @@ test("status ends with what's missing, or with the chat that new mail wakes", as
   const folder = connected("ready", "agent_ready");
   const agents = [{ ...AGENT, id: "agent_ready" }];
   const running = { "inbots listen status": { out: { status: "running", listener: { url: "https://mcp.inbots.co", port: 8080 }, agents } } };
-  const end = async (answers = {}, thread?: string) =>
-    (await runner.run(folder, ["status"], { ...running, ...answers }, thread === undefined ? {} : { CODEX_THREAD_ID: thread })).out.split("\n\n")[1]!;
-  runner.server.accepts = new Set([FAKE_KEY]);
-
-  assert.match(await end(), /^Not ready: no chat is waiting for new mail yet\./);
   // A chat's id begins with the time it started.
   const chat = (at: number) => `${at.toString(16).padStart(12, "0").replace(/(.{8})/, "$1-")}-7000-8000-000000000000`;
   const mine = chat(Date.now() + 1000);
+  const end = async (answers = {}, thread?: string) => {
+    signOfLife("agent_ready", mine); // on a slow computer this test takes longer than a waiter may be silent
+    return (await runner.run(folder, ["status"], { ...running, ...answers }, thread === undefined ? {} : { CODEX_THREAD_ID: thread })).out.split("\n\n")[1]!;
+  };
+  runner.server.accepts = new Set([FAKE_KEY]);
+
+  assert.match(await end(), /^Not ready: no chat is waiting for new mail yet\./);
   claimThreadLock("agent_ready", mine, lock(folder));
   takeListener("agent_ready", { pid: 999999, startedAt: "x", thread: mine });
   assert.equal(await end({}, mine), "Ready: new mail wakes this chat.\n");

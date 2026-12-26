@@ -145,6 +145,14 @@ export function readMark(agent: string, thread: string): Mark | undefined {
   };
 }
 
+// After another waiter of the thread stopped and removed the mark. A hook may have written the next one meanwhile.
+export function restoreMark(agent: string, thread: string, before: Mark | undefined): void {
+  const now = readMark(agent, thread);
+  if (before === undefined || now?.start !== undefined) return;
+  const { start, loadedAt } = before;
+  writeWhole(markPath(agent, thread), JSON.stringify(now === undefined ? before : { ...now, start, loadedAt }));
+}
+
 export function removeMark(agent: string, thread: string): void {
   rmSync(markPath(agent, thread), { force: true });
 }

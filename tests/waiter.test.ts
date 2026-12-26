@@ -277,6 +277,28 @@ test("the key changes: a chat with the old one stops taking mail, until Codex op
   assert.equal(world.rings.length, 1);
 });
 
+test("a plugin update in a chat that was opened again after connecting: it's still woken", async () => {
+  const mine = chat(world.clock.now());
+  await seconds(60);
+  world.keySavedAt = world.clock.now();
+  await seconds(60);
+  const loadedAt = world.clock.now();
+  writeMark(AGENT, mine, "SessionStart", { newest: true, loadedAt });
+  world.start(mine);
+  await seconds(5);
+  world.arrive(MESSAGE);
+  await seconds(5);
+
+  writeMark(AGENT, mine, "SessionStart", { newest: true, loadedAt });
+  world.start(mine, { version: "2" }); // the old waiter stops, and removes the chat's mark
+  await seconds(10);
+  assert.equal(readThreadLock(AGENT, mine)?.pluginVersion, "2");
+  writeMark(AGENT, mine, "Stop");
+  world.arrive(MESSAGE);
+  await seconds(5);
+  assert.equal(world.rings.length, 2);
+});
+
 test("a chat that may have working tools is woken: a mark from version 0.1.0, or an id without a time", async () => {
   const old = chat(world.clock.now());
   world.keySavedAt = world.clock.now() + 1000;
