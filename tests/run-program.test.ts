@@ -65,3 +65,11 @@ test("already stopped: the program never starts", async () => {
   const env = install("never", `console.log("started");`);
   assert.deepEqual(await runProgram("inbots", [], { env, signal: AbortSignal.abort() }), { kind: "stopped", stdout: "", stderr: "" });
 });
+
+test("input: the program gets the text, and its input closes once it has said enough", async () => {
+  const env = install("asks", `process.stdin.setEncoding("utf8").on("data", (text) => console.log("got " + text)).on("end", () => console.log("end"));`);
+  const signal = AbortSignal.timeout(10_000);
+  const result = await runProgram("inbots", [], { env, signal, input: { text: "hello", closeWhen: (stdout) => stdout.includes("got hello") } });
+  assert.deepEqual(result, { kind: "exited", code: 0, stdout: "got hello\nend\n", stderr: "" });
+  assert.deepEqual(await runProgram("inbots", [], { env, signal }), { kind: "exited", code: 0, stdout: "end\n", stderr: "" });
+});
