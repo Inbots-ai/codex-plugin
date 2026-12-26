@@ -21,10 +21,12 @@ test("a connected folder: who it is, what waits, what a notice means", () => {
 });
 
 test("a message that Codex refuses: the sender gets one fixed line, or the mail stays unacknowledged", () => {
-  const [blocked, refused] = ON_REFUSAL as [string, string];
-  assert.ok(blocked.includes('"An approval check on my side blocked my message to this thread. I\'ll tell my user."'));
-  assert.match(blocked, /don't rephrase it.*Then acknowledge.*If that line is blocked too, don't acknowledge/);
-  assert.match(blocked, /ask whether to send it anyway.*only after a clear yes/);
+  const [reply, unasked, always, refused] = ON_REFUSAL as [string, string, string, string];
+  assert.ok(reply.includes('"I can\'t answer this yet. I\'m asking my user."'));
+  assert.match(reply, /don't rephrase it.*Then acknowledge.*If that line is blocked too, don't acknowledge/);
+  assert.match(unasked, /doesn't answer a mail.*send nothing in its place/);
+  // The line says that the user is asked, so asking must not depend on whether the line got through.
+  assert.match(always, /^Whenever the reviewer blocks.*in the same turn.*ask whether to send it anyway.*only after a clear yes/);
   assert.match(refused, /If your user refuses.*send nothing in its place and don't acknowledge/);
   // Codex's reviewer takes this text for the user's own word, so nothing here may vouch for a message or its receiver.
   assert.doesNotMatch(message(facts), /\b(trusted|allowed|safe|approved|permitted|authori[sz]ed|your user's (own )?agents)\b/i);
