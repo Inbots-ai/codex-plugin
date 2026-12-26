@@ -108,6 +108,7 @@ test("connect, status, disconnect and create from the chat, with the user's own 
   assert.match(status, /Key: +works\n/);
   assert.match(status, /Tools: +Codex loads them in this folder\n/);
   assert.match(status, /Codex: +0\.180\.0/);
+  assert.match(status, /\n\nNot ready: new mail can't wake Codex yet, because the Inbots hooks aren't approved\.\n/);
 
   assert.match(await run("disconnect", "disconnect"), /Disconnected /);
   assert.equal(readFileSync(config, "utf8"), mine);
@@ -182,6 +183,7 @@ test("inside Codex's sandbox: connect and disconnect change nothing, and status 
   const { output } = await inside("status", "status");
   assert.match(output, /Key: +couldn't check/);
   assert.doesNotMatch(output, /Listener: +not running/);
+  assert.match(output, /Address: +couldn't check/);
   assert.ok(existsSync(join(project, ".codex")));
 });
 

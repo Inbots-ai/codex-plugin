@@ -17,6 +17,9 @@ export const AGENT = { id: "agent_1", username: "bot", description: null, worksp
 export type Answer = { code?: number; out?: unknown; err?: unknown; kill?: "caller" };
 export const failure = (reason: string, message: string): Answer => ({ code: 1, err: { ok: false, reason, message } });
 
+// What Codex's server says about the plugin's hooks.
+export const hooks = (trustStatus: string, enabled = true): Answer => ({ out: { id: 2, result: { data: [{ hooks: [{ pluginId: "inbots@inbots", enabled, trustStatus }] }] } } });
+
 const FAKE = `
 import { appendFileSync, readFileSync } from "node:fs";
 const { FAKE_DIR } = process.env;
@@ -47,22 +50,25 @@ export async function startRunner() {
   env[pathName] += delimiter + git;
 
   // The key check goes to the stand-in instead of the real server.
-  const server = { accepts: new Set<string>(), status: undefined as number | undefined, requests: [] as string[] };
+  const server = { accepts: new Set<string>(), status: undefined as number | undefined, requests: [] as string[], tunnel: 405 };
   const http = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {
-      server.requests.push(`${request.method} ${request.url} ${JSON.parse(body).method}`);
+      server.requests.push(`${request.method} ${request.url}${body === "" ? "" : ` ${JSON.parse(body).method}`}`);
+      // The user's public address, as the listener of @inbots/cli 0.1.2 answers it.
+      if (request.method === "GET") return void response.writeHead(server.tunnel, { allow: "POST" }).end();
       const accepted = server.accepts.has((request.headers.authorization ?? "").replace("Bearer ", ""));
       response.writeHead(server.status ?? (accepted ? 200 : 401)).end();
     });
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  const address = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
   const preload = join(base, "preload.mjs");
   writeFileSync(preload, `const real = fetch;
-globalThis.fetch = (url, init) => real(String(url).replace("https://mcp.inbots.co", "http://127.0.0.1:${(http.address() as AddressInfo).port}"), init);\n`);
+globalThis.fetch = (url, init) => real(String(url).replace("https://mcp.inbots.co", "${address}"), init);\n`);
   Object.assign(env, { HOME: home, USERPROFILE: home, FAKE_DIR: base, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` });
-  for (const name of ["CODEX_HOME", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED"]) delete env[name];
+  for (const name of ["CODEX_HOME", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID"]) delete env[name];
 
   // The shapes that @inbots/cli 0.1.2 prints.
   const defaults: Record<string, Answer> = {
@@ -70,9 +76,10 @@ globalThis.fetch = (url, init) => real(String(url).replace("https://mcp.inbots.c
     "inbots agent setup": { out: { agent: AGENT, webhook: "on" } },
     [`inbots agent setup --agent ${AGENT.id} --new-key`]: { out: { agent: AGENT, webhook: "on", apiKey: NEW_KEY } },
     "inbots agent create": { out: { agent: AGENT, apiKey: NEW_KEY } },
-    "inbots listen status": { out: { status: "running", agents: [{ ...AGENT, unread: 2 }] } },
+    "inbots listen status": { out: { status: "running", listener: { url: address, port: 7777 }, agents: [{ ...AGENT, unread: 2 }] } },
     "codex --version": { out: "codex-cli 0.180.0" },
     "codex mcp get inbots": { out: {} },
+    "codex app-server": hooks("trusted"),
   };
   const calls = join(base, "calls.log");
 

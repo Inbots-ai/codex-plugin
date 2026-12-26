@@ -10,7 +10,7 @@ import { readProcess, type ProcessInfo } from "../scripts/process-info.ts";
 import { refreshHelper } from "../scripts/refresh-helper.ts";
 import { pluginVersion } from "../scripts/waiter.ts";
 import { claimThreadLock, readThreadLock, signOfLife, takeListener, writeError, writeMark } from "../scripts/waiter-files.ts";
-import { AGENT, snapshot, startRunner } from "./support/command-runner.ts";
+import { AGENT, hooks, snapshot, startRunner } from "./support/command-runner.ts";
 import { FAKE_KEY, connect } from "./support/folder-layouts.ts";
 import { useHome } from "./support/home.ts";
 
@@ -35,29 +35,34 @@ const config = (folder: string) => join(folder, ".codex", "config.toml");
 const lock = (folder: string, pid = 999999) => ({ pid, startedAt: "x", folder, pluginVersion: pluginVersion() });
 const waitersDir = () => join(runner.home, ".inbots", "codex", "waiters");
 
-test("status when all is well, line by line; it changes nothing and asks Inbots exactly one thing", async () => {
+test("status when all is well, line by line; it changes nothing and asks two things", async () => {
   const folder = connected("fine");
   refreshHelper();
   runner.server.accepts = new Set([FAKE_KEY]);
   runner.server.requests = [];
   claimThreadLock(AGENT.id, "t1", lock(folder));
   takeListener(AGENT.id, { pid: 999999, startedAt: "x", thread: "t1" });
+  writeMark(AGENT.id, "t1", "SessionStart", { newest: true, reopened: true });
   const was = snapshot(folder);
-  assert.deepEqual(await runner.run(folder, ["status"]), {
+  assert.deepEqual(await runner.run(folder, ["status"], {}, { CODEX_THREAD_ID: "t1" }), {
     code: 0,
     out: `Folder:     ${folder}
 Agent:      bot (agent_1), workspace Lab
 Key:        works
 Tools:      Codex loads them in this folder
 Listener:   running
+Address:    reaches a listener
 Waiting:    2 events on this computer
+Hooks:      approved
 Waiter:     running, and wakes thread t1
 Inbots CLI: 0.1.2
 Codex:      0.180.0
+
+Ready: new mail wakes this chat.
 `,
   });
   assert.deepEqual(snapshot(folder), was);
-  assert.deepEqual(runner.server.requests, ["POST /?client=codex-plugin initialize"]);
+  assert.deepEqual(runner.server.requests, ["POST /?client=codex-plugin initialize", "GET /hooks/agent_1"]);
 });
 
 test("status: each line's other texts", async () => {
@@ -76,7 +81,7 @@ test("status: each line's other texts", async () => {
   const down = await status(stopped);
   assert.match(down, /Listener: +not running\. In a terminal run: inbots listen/);
   assert.match(down, /Waiting: +1 event on this computer/);
-  assert.match(down, /Waiter: +not running\. Send a prompt in Codex to start it\..*\/hooks/);
+  assert.match(down, /Waiter: +not running\n/);
 
   assert.match(await status({ "codex mcp get inbots": { code: 1, err: "Error: No MCP server named 'inbots' found." } }), /Tools: +not loaded\. Start Codex in this folder and trust it\./);
   assert.match(await status({ "codex mcp get inbots": { code: 1, err: "Error: something else" } }), /Tools: +couldn't check/);
@@ -108,6 +113,57 @@ test("status: each line's other texts", async () => {
 
   writeFileSync(config(folder), "");
   assert.match(await status(), /Tools: +not loaded: the Inbots entry in \.codex\/config\.toml is missing or was changed.*\$inbots:connect agent_2/);
+});
+
+test("status ends with what's missing, or with the chat that new mail wakes", async () => {
+  const folder = connected("ready", "agent_ready");
+  const agents = [{ ...AGENT, id: "agent_ready" }];
+  const running = { "inbots listen status": { out: { status: "running", listener: { url: "https://mcp.inbots.co", port: 8080 }, agents } } };
+  const end = async (answers = {}, thread?: string) =>
+    (await runner.run(folder, ["status"], { ...running, ...answers }, thread === undefined ? {} : { CODEX_THREAD_ID: thread })).out.split("\n\n")[1]!;
+  runner.server.accepts = new Set([FAKE_KEY]);
+
+  assert.match(await end(), /^Not ready: no chat is waiting for new mail yet\./);
+  // A chat's id begins with the time it started.
+  const chat = (at: number) => `${at.toString(16).padStart(12, "0").replace(/(.{8})/, "$1-")}-7000-8000-000000000000`;
+  const mine = chat(Date.now() + 1000);
+  claimThreadLock("agent_ready", mine, lock(folder));
+  takeListener("agent_ready", { pid: 999999, startedAt: "x", thread: mine });
+  assert.equal(await end({}, mine), "Ready: new mail wakes this chat.\n");
+  assert.match(await end({}, chat(Date.now() + 2000)), /^New mail wakes another chat with this agent/);
+  assert.equal(await end(), `New mail wakes the chat ${mine}.\n`);
+  assert.match(await end({}, "an id without a time"), /^Can't tell yet: couldn't check whether this chat has the folder's current key/);
+
+  // Codex quit, and the waiter stayed. After a Codex restart the same chat is still open.
+  writeMark("agent_ready", mine, "SessionEnd");
+  assert.equal(await end(), "No open chat is sure to be woken. Open Codex in this folder and send any message.\n");
+  assert.equal(await end({}, mine), "Ready: new mail wakes this chat.\n");
+  writeMark("agent_ready", mine, "Stop");
+
+  assert.match(await end({ "codex app-server": hooks("untrusted") }, mine), /^Not ready: .*hooks aren't approved\./);
+  assert.match(await end({ "codex app-server": hooks("modified") }, mine), /^Not ready: .*hooks changed/);
+  assert.match(await end({ "codex app-server": hooks("trusted", false) }, mine), /^Not ready: .*hooks are switched off\./);
+  assert.match(await end({ "codex app-server": { code: 1 } }, mine), /^Can't tell yet: couldn't check whether the Inbots hooks are approved\.\n1\. Run this in a terminal: node .*main\.mjs.* status --folder /);
+
+  // Its tools have the key from before the folder was connected again, whether or not a hook ran in it since.
+  const old = chat(Date.now() - 60_000);
+  for (const event of ["SessionStart", "Stop"] as const) {
+    writeMark("agent_ready", old, event, { newest: true });
+    assert.match(await end({}, old), /^Not ready: this chat started before the folder got its current key/);
+  }
+  writeMark("agent_ready", old, "SessionStart", { newest: true, reopened: true });
+  writeMark("agent_ready", old, "Stop");
+  assert.match(await end({}, old), /^New mail wakes another chat/);
+
+  runner.server.tunnel = 404;
+  const { out } = await runner.run(folder, ["status"], running);
+  assert.match(out, /Address: +doesn't reach the listener\n/);
+  assert.match(out, /\nNot ready: your public address doesn't reach the Inbots listener\./);
+  assert.match(out, /ngrok http 8080\n2\. If it shows another address than https:\/\/mcp\.inbots\.co, run: .* --port 8080\n/);
+  runner.server.status = 503; // no answer from Inbots either, so it may be this computer
+  assert.match((await runner.run(folder, ["status"], running)).out, /Address: +couldn't check\n/);
+  runner.server.status = undefined;
+  runner.server.tunnel = 405;
 });
 
 test("status: waiters of this folder in every state, and the last error", async () => {

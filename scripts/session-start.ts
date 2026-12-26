@@ -26,7 +26,7 @@ export async function main(): Promise<void> {
     const oneShot = isOneShot(codex, input.transcript);
     if (!oneShot) {
       const newest = input.source !== "compact";
-      writeMark(agent.agentId, input.thread, "SessionStart", { newest, server: codex });
+      writeMark(agent.agentId, input.thread, "SessionStart", { newest, reopened: input.source === "resume", server: codex });
       startWaiter(agent.agentId, input, newest);
     }
     const state = await readAgentState(agent.agentId, LIMIT_MS);
