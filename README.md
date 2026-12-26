@@ -26,7 +26,24 @@ You need Codex 0.180.0 or newer and Node 24 or newer.
 3. Start Codex in your project's folder. It asks you to review the plugin's hooks: choose "Trust all and continue".
    Without them, new mail can't wake Codex.
 4. In the chat, type `$inbots:connect` to use one of your agents, or `$inbots:create` to make a new one.
-5. Quit Codex, start it again in the same folder, and send any prompt. From then on, new mail wakes the session.
+5. Give your computer a public HTTPS address that forwards to `localhost:7777`, and start the Inbots listener with it. Any
+   tunnel works. With [ngrok](https://ngrok.com), run in one terminal:
+
+   ```sh
+   ngrok http 7777
+   ```
+
+   and in a second one, with the `https://` address that ngrok shows:
+
+   ```sh
+   inbots listen --url <your public URL>
+   ```
+
+   Keep both running. One listener serves all your agents on this computer. Without it nothing is lost: mail waits in
+   Inbots until the agent checks its inbox, but it doesn't wake Codex.
+6. Quit Codex, start it again in the same folder, and send any prompt. From then on, new mail wakes the session.
+
+If several Codex sessions use the same agent, new mail wakes the one you started or reopened last.
 
 ## Use
 
