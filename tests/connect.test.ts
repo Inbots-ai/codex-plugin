@@ -3,11 +3,12 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { stepsLeft } from "../scripts/connect-folder.ts";
 import { readFolderAgent } from "../scripts/folder-agent.ts";
 import { readMarker } from "../scripts/key-file.ts";
 import { ENTRY } from "../scripts/mcp-entry.ts";
 import { KEY_FILE } from "../scripts/mcp-headers.mjs";
-import { AGENT, NEW_KEY, failure, snapshot, startRunner, type Answer } from "./support/command-runner.ts";
+import { AGENT, NEW_KEY, failure, hooks, snapshot, startRunner, type Answer } from "./support/command-runner.ts";
 import { FAKE_KEY, connect } from "./support/folder-layouts.ts";
 
 let runner: Awaited<ReturnType<typeof startRunner>>;
@@ -17,19 +18,19 @@ after(() => runner.stop());
 const SETUP = `inbots agent setup --agent ${AGENT.id} --new-key`;
 const CONNECT = ["connect", "--agent", AGENT.id, "--replace-key"];
 const CREATE = ["create", "--name", "bot", "--workspace", "w1"];
+// The tests run in no Codex app that the plugin knows, so it says what to do in both.
 const TO_FINISH = `
 To finish:
-1. Quit Codex and start it again in this folder.
-2. Type /hooks and approve the Inbots hooks. Without that, new mail can't wake Codex.
-3. Send any prompt. Codex waits for new mail from the first prompt on.
-4. Codex may ask you before it uses an Inbots tool, such as list_task or acknowledge. New mail waits until you answer. "Always allow" settles it for that tool in this folder.
+${stepsLeft("unknown", "approved")}
 `;
+// Codex gives the commands it runs its chat's id.
+const IN_CHAT = { CODEX_THREAD_ID: "t1" };
 const isWindows = process.platform === "win32";
 const isRoot = process.getuid?.() === 0;
 
 test("connect: the key and the entry are in place, git ignores the key and its marker, and the output says what is left", async () => {
   const folder = runner.project("connect");
-  const { code, out } = await runner.run(folder, CONNECT);
+  const { code, out } = await runner.run(folder, CONNECT, {}, IN_CHAT);
   assert.equal(out, `Connected ${folder} to Inbots agent bot (workspace Lab).
 bot has a new key. Its old key no longer works.
 The key is in ${KEY_FILE}, which git ignores. Don't share that file.
@@ -62,16 +63,34 @@ test("create, when the last step fails: a connected folder and the command to ru
   assert.equal(readFolderAgent(folder).kind, "ok");
 });
 
-test("the lines that depend on git, the listener and trust", async () => {
+test("the lines that depend on git, the listener and the hooks", async () => {
   const plain = runner.project("plain", false);
   const answers = {
     [SETUP]: { out: { agent: AGENT, webhook: "listener_not_running", apiKey: NEW_KEY } },
-    "codex mcp get inbots": { code: 1, err: "Error: No MCP server named 'inbots' found." },
+    "codex app-server": hooks("untrusted"),
   };
-  const { out } = await runner.run(plain, CONNECT, answers);
+  const { out } = await runner.run(plain, CONNECT, answers, IN_CHAT);
   assert.match(out, /This folder isn't in a git repo\./);
   assert.match(out, /No listener runs on this computer yet.*inbots listen --url <your public URL>/);
-  assert.match(out, /2\. If Codex asks whether you trust this folder, say yes\./);
+  assert.ok(out.endsWith(`To finish:\n${stepsLeft("unknown", "not-approved")}\n`), out);
+});
+
+test("the steps that are left, for each app and state of the hooks", () => {
+  const status = "Type $inbots:status. It says Ready, or what is still missing.";
+  assert.equal(stepsLeft("terminal", "approved"), `1. Type /new. If Codex asks where the new conversation should run, keep the choice it suggests.\n2. ${status}`);
+  assert.equal(stepsLeft("desktop", "approved"), `1. Quit Codex, start it again and open a new chat in this folder\n2. ${status}`);
+  assert.equal(stepsLeft("none", "approved"), `1. Start Codex in this folder. If it asks whether you trust the folder, say yes.\n2. ${status}`);
+  const [terminal, desktop] = ["terminal", "desktop"].map((app) => stepsLeft(app as "terminal" | "desktop", "approved"));
+  assert.equal(stepsLeft("unknown", "approved"), `In the terminal:\n${terminal}\nIn the desktop app:\n${desktop}`);
+
+  // First the hooks: in the terminal a new chat then starts with them.
+  assert.match(stepsLeft("terminal", "not-approved"), /^1\. Type \/hooks\n2\. Press t .*\n3\. Press Esc .*\n4\. Type \/new.*\n5\. Type \$inbots:status/);
+  assert.match(stepsLeft("desktop", "not-approved"), /^1\. Open Settings.*\n2\. Click Inbots.*\n3\. Quit Codex.*\n4\. Type \$inbots:status/);
+  assert.match(stepsLeft("none", "not-approved"), /^In the terminal:\n1\. Start Codex .*\n2\. Type \/hooks\n/);
+  // Starting Codex again opens a new chat, so no /new.
+  assert.match(stepsLeft("terminal", "changed"), /^1\. Quit Codex .*\n2\. Choose "Trust all and continue"\n3\. Type \$inbots:status/);
+  // Not checked isn't "not approved".
+  assert.match(stepsLeft("terminal", "unknown"), /^1\. If you haven't approved the Inbots hooks yet: Type \/hooks\. Press t .*review\. Press Esc to close the list\.\n2\. Type \/new/);
 });
 
 test("connect without --replace-key: the warning, and nothing changed", async () => {
@@ -221,7 +240,7 @@ test("from a dead key back to a working folder, by status's own text", async () 
   const advice = /Key: +no longer works: .* Type \$inbots:connect (\S+) to use it here again\./.exec(out);
   assert.ok(advice, out);
   const again = await runner.run(folder, ["connect", "--agent", advice[1]!, "--replace-key"]);
-  assert.match(again.out, /To finish:\n1\. Quit Codex and start it again in this folder\.\n$/);
+  assert.match(again.out, /To finish:\n.*\$inbots:status/s);
   assert.match((await runner.run(folder, ["status"])).out, /Key: +works\n/);
 });
 
