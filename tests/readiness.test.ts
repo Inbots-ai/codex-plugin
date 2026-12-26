@@ -44,7 +44,7 @@ test("the first thing that's missing, in the order in which the user can fix it"
     assert.match(text, /^Not ready: /);
     assert.match(text, pattern);
   });
-  assert.match(says({ tools: "no-entry" }), /is missing or was changed\.\n1\. Open \/project\/\.codex\/config\.toml and delete the part that starts with \[mcp_servers\.inbots\]/);
+  assert.match(says({ tools: "no-entry" }), /is missing or was changed\.\n1\. Open \/project\/\.codex\/config\.toml and delete every part whose heading starts with \[mcp_servers\.inbots,/);
   assert.match(says({ wakes: "none", hooks: "unknown" }), /couldn't be checked\.\n1\. Type \/hooks\n2\. Press t .*\n3\. Press Esc.*\n4\. Send any message.*\n5\. Type \$inbots:status$/);
   assert.match(says({ hooks: "changed" }), /changed since you approved them.*\n1\. Quit Codex.*\n2\. Choose "Trust all and continue"/);
 });
