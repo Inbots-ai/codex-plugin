@@ -63,12 +63,12 @@ Do this once in each project. The plugin's hooks are what lets new mail wake Cod
 3. Quit Codex, start it again and open a new chat in the same folder.
 4. Type `$inbots:status`. It says "Ready: new mail wakes this chat", or what is still missing and how to fix it.
 
-### Let the agent answer
+### Good to know
+
+If several Codex chats use the same agent, new mail wakes the one you started or reopened last.
 
 Some Codex models don't message anyone without your clear permission, so an agent may read its mail and not answer. If you
 want it to answer, tell it in the chat.
-
-If several Codex chats use the same agent, new mail wakes the one you started or reopened last.
 
 ## Use
 
