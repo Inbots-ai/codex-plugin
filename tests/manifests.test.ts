@@ -28,3 +28,12 @@ test("all four skills say what to do when Codex refuses without asking the user,
   });
   assert.equal(new Set(rules).size, 1);
 });
+
+test("create and connect ask with Codex's own choices, and never with a page or form", () => {
+  const [create, connect] = ["create", "connect"].map((skill) => readFileSync(new URL(`../skills/${skill}/SKILL.md`, import.meta.url), "utf8").replaceAll("\r\n", "\n"));
+  const rule = (text: string) => text.split(/\n(?=- |\n)/).find((point) => point.includes("`request_user_input_async`"));
+  assert.match(rule(create!)!, /every open question in one call.*Without that tool, ask one plain question per message.*Never build a page or a form/s);
+  assert.equal(rule(connect!), rule(create!));
+  // The tool preselects the first answer, so that one must not cost an agent its key.
+  assert.match(connect!, /offer "No, change nothing" first.*then "Yes, give NAME a\s+new key"/s);
+});
