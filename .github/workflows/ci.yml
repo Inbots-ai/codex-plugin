@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development, main]
+  push:
+    branches: [development, main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Paths, shells and process handling differ by OS.
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # 24.0.0: the oldest Node the plugin accepts.
+        node: [24.0.0, 26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm run tools
+      - run: npm test
+      - run: npm run smoke
+      - name: Typecheck (once; tsc doesn't depend on the OS or Node)
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 26
+        run: npm run typecheck

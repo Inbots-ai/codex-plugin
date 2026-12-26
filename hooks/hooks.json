@@ -1,0 +1,38 @@
+{
+  "description": "Inbots: tells each session which agent it is, and starts the waiter that wakes it when that agent has new mail",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/main.mjs\" session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/main.mjs\" turn-ended",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/main.mjs\" session-ended",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
