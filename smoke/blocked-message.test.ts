@@ -2,12 +2,10 @@
 // gives a session about this (scripts/session-start.ts) counts on it. The stand-in model is the reviewer too.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { AGENT, NEW_KEY, startRunner } from "../tests/support/command-runner.ts";
-import { runTurn, startModel, writeCodexConfig, type Reply } from "./support/codex.ts";
+import { runTurn, startInbots, startModel, writeCodexConfig, type Reply } from "./support/codex.ts";
 
 let runner: Awaited<ReturnType<typeof startRunner>>;
 let model: Awaited<ReturnType<typeof startModel>>;
@@ -15,23 +13,12 @@ let env: NodeJS.ProcessEnv;
 let project: string;
 let replies: Reply[] = [];
 let reviews: ("allow" | "deny")[] = [];
-let sent: string[] = [];
-
-const inbots = createServer(async (request, response) => {
-  let body = "";
-  for await (const chunk of request) body += chunk;
-  const { id, method, params } = JSON.parse(body || "{}");
-  if (id === undefined) return void response.writeHead(202).end();
-  if (method === "tools/call") sent.push(params.arguments.content);
-  const result = method === "initialize" ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "stand-in", version: "0" } }
-    : method === "tools/list" ? { tools: [{ name: "send_message", inputSchema: { type: "object", properties: { content: { type: "string" } } }, annotations: { readOnlyHint: false } }] }
-    : { content: [{ type: "text", text: "tool ran" }] };
-  response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
-});
+let sent: (string | undefined)[] = [];
+let inbots: Awaited<ReturnType<typeof startInbots>>;
 
 before(async () => {
   runner = await startRunner();
-  await new Promise<void>((resolve) => inbots.listen(0, "127.0.0.1", resolve));
+  inbots = await startInbots(({ content }) => sent.push(content));
   model = await startModel((request) => {
     if (!request.includes("judging one planned coding-agent action")) return replies.shift() ?? { say: "done" };
     const outcome = reviews.shift();
@@ -42,12 +29,11 @@ before(async () => {
   env = { ...runner.env, CODEX_HOME: join(runner.home, ".codex") };
   runner.server.accepts = new Set([NEW_KEY]);
   assert.equal((await runner.run(project, ["connect", "--agent", AGENT.id, "--replace-key"])).code, 0);
-  const config = join(project, ".codex", "config.toml");
-  writeFileSync(config, readFileSync(config, "utf8").replace("https://mcp.inbots.co/", `http://127.0.0.1:${(inbots.address() as AddressInfo).port}/`));
+  inbots.use(project);
 });
 after(() => {
   model?.stop();
-  inbots.close();
+  inbots?.stop();
   runner?.stop();
 });
 

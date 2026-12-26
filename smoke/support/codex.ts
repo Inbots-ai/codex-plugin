@@ -1,7 +1,7 @@
 // Real Codex (the version `npm run tools` installs) in a fresh home: the plugin installed, a stand-in for the model that
 // answers as the test says, and no sign-in.
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -39,6 +39,30 @@ export async function startModel(reply: (request: string) => Reply) {
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   return { bodies, port: (http.address() as AddressInfo).port, stop: () => void http.close() };
+}
+
+// A stand-in for the Inbots server, with one tool. `called` gets what each call of the tool was given.
+export async function startInbots(called: (args: { content?: string }) => void) {
+  const http = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const { id, method, params } = JSON.parse(body || "{}");
+    if (id === undefined) return void response.writeHead(202).end();
+    if (method === "tools/call") called(params.arguments);
+    const result = method === "initialize" ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "stand-in", version: "0" } }
+      : method === "tools/list" ? { tools: [{ name: "send_message", inputSchema: { type: "object", properties: { content: { type: "string" } } }, annotations: { readOnlyHint: false } }] }
+      : { content: [{ type: "text", text: "tool ran" }] };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  return {
+    // Leads a connected folder's entry here.
+    use: (folder: string) => {
+      const config = join(folder, ".codex", "config.toml");
+      writeFileSync(config, readFileSync(config, "utf8").replace("https://mcp.inbots.co/", `http://127.0.0.1:${(http.address() as AddressInfo).port}/`));
+    },
+    stop: () => void http.close(),
+  };
 }
 
 // Creates the CODEX_HOME, with a folder where Codex wants to open a lock file before it copies github.com/openai/plugins
