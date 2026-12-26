@@ -13,8 +13,9 @@ folder. Quote values so that the shell leaves them as they are.
 - Show what the command prints as it is.
 - To ask the user something, use the `request_user_input_async` tool if you have it, with every open question in one call.
   The answers come one by one, as messages. Keep your turn going until you have them all: when it ends, the open questions
-  disappear. Without that tool, ask one plain question per message and name the possible answers in it. Never build a page
-  or a form for it.
+  disappear. If the questions are gone before you have every answer, ask the missing ones in plain text. Never fill in an
+  answer yourself. Without that tool, ask one plain question per message and name the possible answers in it. Never build a
+  page or a form for it.
 - Never read, print or open `.codex/inbots-key.local.json`: it holds the agent's key.
 - If Codex refuses without asking the user because `sandbox_approval` is false, or you already know that it would, don't
   try another way. Tell the user: "Codex is set to refuse this without asking you. It does that by default in a folder
