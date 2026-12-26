@@ -2,6 +2,7 @@
 // processes are hidden, so what can't be seen there is "couldn't check", never "not running".
 import { join } from "node:path";
 import { readAgentState, type AgentState } from "./agent-state.ts";
+import { hasCurrentKey } from "./chat-key.ts";
 import { runCommand, terminalCommand } from "./command.ts";
 import { codexLoadsEntry, refuseUnreadable } from "./connect-folder.ts";
 import { readFolderAgent } from "./folder-agent.ts";
@@ -10,7 +11,7 @@ import { cliProblem, cliVersion, programVersion, type Version } from "./inbots-c
 import { keySavedAt, type Marker } from "./key-file.ts";
 import { findLeftovers } from "./leftovers.ts";
 import { reachesListener } from "./listener-address.ts";
-import { ENTRY } from "./mcp-entry.ts";
+import { SERVER_URL } from "./mcp-entry.ts";
 import { findCodexApp } from "./process-info.ts";
 import { readiness, type Facts } from "./readiness.ts";
 import { helperIsCurrent } from "./refresh-helper.ts";
@@ -69,7 +70,7 @@ export function main(args: string[]): Promise<number> {
       address,
       listensOn: state.kind === "ok" ? state.address : undefined,
       hooks,
-      currentKey: hasCurrentKey(agentId, agent.folder, thread),
+      currentKey: thread === undefined || hasCurrentKey(readMark(agentId, thread), thread, keySavedAt(agent.folder)),
       thread,
       wakes: wokenChat(agentId, thread, sandboxed),
       waitingFails: readError(agentId)?.cause,
@@ -108,10 +109,9 @@ const KEY_LINES: Record<KeyState, (agentId: string) => string> = {
 
 // The first request that Codex itself sends. Inbots answers 401 only to a key it doesn't accept.
 async function checkKey(key: string): Promise<KeyState> {
-  const url = /^url = "(.*)"$/m.exec(ENTRY)![1]!;
   const params = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "inbots-codex-plugin", version: "0" } };
   try {
-    const { status } = await fetch(url, {
+    const { status } = await fetch(SERVER_URL, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${key}` },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params }),
@@ -152,16 +152,6 @@ const HOOK_LINES: Record<HookTrust, string> = {
   off: "switched off",
   unknown: NO_CHECK,
 };
-
-// A chat loads its tools, with the key, when it starts or is opened again. Its id begins with the time it started.
-// ponytail: Codex may run the hook for a chat that was opened again only at its next prompt. A new key in between looks
-// fine here; the time at which Codex opened the chat would tell.
-function hasCurrentKey(agentId: string, folder: string, thread: string | undefined): boolean | undefined {
-  if (thread === undefined) return true;
-  const startedAt = /^[0-9a-f]{8}-[0-9a-f]{4}-7/.test(thread) ? Number.parseInt(thread.slice(0, 13).replace("-", ""), 16) : undefined;
-  const loadedAt = readMark(agentId, thread)?.reopenedAt ?? startedAt;
-  return loadedAt === undefined ? undefined : loadedAt >= keySavedAt(folder);
-}
 
 function wokenChat(agentId: string, thread: string | undefined, sandboxed: boolean): Facts["wakes"] {
   const waiter = listWaiters(agentId).find(({ listening }) => listening);

@@ -66,10 +66,10 @@ test("SessionStart prints the message, leaves a mark and starts one waiter that 
 
   assert.match(hook("session-start", "t1", { source: "compact" }), /automatic reviewer blocks/); // the chat may have lost it
   hook("turn-ended", "t1");
-  assert.equal(readMark("agent1", "t1")?.reopenedAt, undefined);
+  assert.equal(readMark("agent1", "t1")?.loadedAt, undefined);
   hook("session-start", "t1", { source: "resume" });
   hook("turn-ended", "t1");
-  assert.ok(readMark("agent1", "t1")!.reopenedAt! > Date.now() - 60_000, "later marks keep the time");
+  assert.ok(readMark("agent1", "t1")!.loadedAt! > Date.now() - 60_000, "later marks keep the time");
   assert.equal(listWaiters("agent1")[0]?.pid, waiter?.pid, "still the same one");
 });
 
