@@ -16,3 +16,15 @@ test("the plugin and the marketplace are both named inbots, and the versions mat
 test("no dependencies: Codex doesn't install them", () => {
   assert.equal(read("package.json").dependencies, undefined);
 });
+
+test("all four skills say what to do when Codex refuses without asking the user, before the rule for a refused approval", () => {
+  const rules = ["connect", "create", "disconnect", "status"].map((skill) => {
+    const points = readFileSync(new URL(`../skills/${skill}/SKILL.md`, import.meta.url), "utf8").split(/\r?\n(?=- )/);
+    const at = points.findIndex((point) => point.includes("`sandbox_approval` is false"));
+    assert.ok(at > 0, skill);
+    assert.match(points[at + 1]!, /^- If the approval is refused/, skill);
+    return points[at]!;
+  });
+  assert.match(rules[0]!, /`\/permissions`, choose "Ask for approval"/);
+  assert.equal(new Set(rules).size, 1);
+});

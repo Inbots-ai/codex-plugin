@@ -21,6 +21,10 @@ Connect and disconnect ask you first. All four run outside Codex's sandbox, so C
 let its automatic reviewer decide. The agent's key is stored in
 `.codex/inbots-key.local.json`, which git ignores, and never appears in the chat.
 
+In a folder that isn't a project yet (no git repo and no `.codex` folder), Codex refuses these commands without asking you.
+Type `/permissions`, choose "Ask for approval", and type the command again. That choice lasts for the session. Connecting
+adds a `.codex` folder, so from the next start Codex asks whether you trust the folder, and then asks as usual.
+
 Codex may also ask before the agent uses an Inbots tool, such as `list_task`, `acknowledge` or `send_message`. A turn that
 new mail started stops at that question too, and later mail waits until you answer. "Always allow" settles it for that
 tool: Codex saves it in the folder's `.codex/config.toml`, so if you commit that file, it applies to your team too.
