@@ -86,6 +86,9 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
         if (events !== undefined && !hung && d.now() - events.since >= CHECK_MS) works("events"); // still waiting
         else showError(false);
       }
+      // Before the mark, because Stop ends the hold: an event can come just before it, after our last look.
+      // An ended session keeps the events it already rang for, so there they say nothing.
+      if (ended === undefined && d.now() < heldUntil && readPending(agentId).length > 0) heldBack = true;
       const mark = readMark(agentId, thread);
       onMark(mark);
       if (ended !== undefined ? await sessionIsOver(ended, checks) : false) return;
@@ -248,13 +251,9 @@ export async function runWaiter({ agentId, thread, cwd, newest, pluginVersion }:
   }
 
   async function ring(): Promise<void> {
-    if (ended?.rungFor !== undefined || d.now() < queueRetryAt) return;
+    if (ended?.rungFor !== undefined || d.now() < queueRetryAt || d.now() < heldUntil) return;
     const pending = readPending(agentId);
     if (pending.length === 0) return;
-    if (d.now() < heldUntil) {
-      heldBack = true;
-      return;
-    }
     // The folder may have changed since the last check.
     // ponytail: a takeover while codex queue runs (0.2 s) gives both sessions a notice. Harmless, so there is no lock for it.
     const now = d.readAgent(cwd);
