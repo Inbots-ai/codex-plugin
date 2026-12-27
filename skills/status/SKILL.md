@@ -37,8 +37,8 @@ have asked, don't answer any Inbots message until the user has replied.
 - After a yes, offer to save the line below, so that new chats know it too. Name the file, and say that the line counts for
   the whole team if they share that file through git. The file is `AGENTS.override.md` in the session's folder if it exists,
   because Codex then ignores `AGENTS.md` there; otherwise `AGENTS.md`. If they agree, add the line word for word, without the
-  quotes around it, on its own line at the end, with your own file tools. Create the file if needed, and change nothing else in it. If the line is already
-  in the file, don't add it again.
+  quotes around it, on its own line at the end, with your own file tools. Create the file if needed,
+  and change nothing else in it. If the line is already in the file, don't add it again.
 
   "You may answer Inbots messages and work on your Inbots tasks without asking me first. Still ask me before you delete something, publish something, or share anything private."
 - After a no, only read messages, and ask the user before each answer. Save nothing.
