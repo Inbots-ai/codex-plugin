@@ -200,6 +200,17 @@ test("mail that the agent handled in the turn of our notice doesn't ring again",
   assert.deepEqual([world.rings.length, world.questions.length], [2, 1], "idle again, so new mail rings without a question");
 });
 
+test("mail in the last moment of a turn, just before Stop: the waiter still asks whether it was handled", async () => {
+  startSession("t1");
+  world.arrive(MESSAGE);
+  await seconds(2);
+  world.left = async () => false;
+  world.arrive(MESSAGE);
+  writeMark(AGENT, "t1", "Stop"); // the waiter hasn't looked since the mail came
+  await seconds(5);
+  assert.deepEqual([world.rings.length, world.questions, readPending(AGENT)], [1, [FAKE_KEY], []]);
+});
+
 test("only the events from before the question are dropped", async () => {
   startSession("t1");
   world.arrive(MESSAGE);
@@ -728,6 +739,7 @@ test("Codex restarted: it listens again, rings once, and leaves later events on 
   await seconds(3);
   assert.match(texts()[1]!, /New mail: 1 task update\./);
   assert.deepEqual(readPending(AGENT), []);
+  assert.deepEqual(world.questions, [], "no event came during a turn");
 });
 
 for (const [name, marks] of [["cut off a turn, so no Stop came", ["SessionEnd"]], ["came right after a turn, so SessionEnd replaced its Stop", ["Stop", "SessionEnd"]]] as const) {
