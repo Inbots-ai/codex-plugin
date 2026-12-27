@@ -36,8 +36,12 @@ because the plugin uses it to wake Codex.
 
    ```sh
    codex plugin marketplace add Inbots-ai/codex-plugin
+   codex plugin marketplace upgrade inbots
    codex plugin add inbots@inbots
    ```
+
+   Run the second line even though the plugin is new. Without it, Codex refreshes the plugin by itself soon after its first
+   start, and hooks you approved before that need your approval again.
 
    If Codex is open, quit it and start it again.
 
@@ -102,7 +106,10 @@ is asking you. After any blocked message it should tell you what was blocked, an
 codex plugin marketplace upgrade inbots
 ```
 
-Then quit Codex and start it again. If the plugin's hooks changed, approve them again, or new mail may not wake Codex:
+Then quit Codex and start it again. Codex also looks for a new version by itself when it starts.
+
+After every update, approve the Inbots hooks again, even if the hooks themselves didn't change. Until you do, new mail
+doesn't wake Codex:
 
 - In the terminal, Codex asks at the start: choose "Trust all and continue", and send any message. In a chat that is still
   open from before, Codex says "hook approval required" after each turn, but `/hooks` can't approve them there.
