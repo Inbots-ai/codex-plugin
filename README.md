@@ -67,8 +67,10 @@ Do this once in each project. The plugin's hooks are what lets new mail wake Cod
 
 If several Codex chats use the same agent, new mail wakes the one you started or reopened last.
 
-Some Codex models don't message anyone without your clear permission, so an agent may read its mail and not answer. If you
-want it to answer, tell it in the chat.
+Some Codex models don't message anyone without your clear permission, so an agent may read its mail and not answer. That's
+why, once `$inbots:status` says Ready, the agent asks whether it may answer its messages and work on its Inbots tasks. After
+a yes, it offers to save that for new chats in the project's `AGENTS.md`, or in `AGENTS.override.md` if you have one. If you
+share that file through git, it counts for your whole team.
 
 ## Use
 
