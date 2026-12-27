@@ -2,6 +2,7 @@
 // notices mean. It runs in every folder, so it prints nothing where no agent is connected, and it never fails.
 // It never prints a key or anything from a message.
 import { readAgentState, type AgentState } from "./agent-state.ts";
+import { loadedAt } from "./chat-key.ts";
 import { readFolderAgent } from "./folder-agent.ts";
 import { findCodex } from "./process-info.ts";
 import { refreshHelper } from "./refresh-helper.ts";
@@ -26,7 +27,7 @@ export async function main(): Promise<void> {
     const oneShot = isOneShot(codex, input.transcript);
     if (!oneShot) {
       const newest = input.source !== "compact";
-      writeMark(agent.agentId, input.thread, "SessionStart", { newest, reopened: input.source === "resume", server: codex });
+      writeMark(agent.agentId, input.thread, "SessionStart", { newest, loadedAt: loadedAt(input.thread, input.source), server: codex });
       startWaiter(agent.agentId, input, newest);
     }
     const state = await readAgentState(agent.agentId, LIMIT_MS);

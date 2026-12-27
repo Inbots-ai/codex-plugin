@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { Reading } from "../scripts/process-info.ts";
 import {
-  addPending, claimListener, claimThreadLock, clearError, isSafeId, lockedThreads, readError, readListener, readMark, readPending, readThreadLock,
+  addPending, claimListener, claimThreadLock, clearError, isSafeId, lockedThreads, readError, readListener, readMark, removeMark, restoreMark, readPending, readThreadLock,
   releaseListener, releaseThreadLock, removePending, takeListener, writeError, writeMark,
 } from "../scripts/waiter-files.ts";
 import { tempDir } from "./support/folder-layouts.ts";
@@ -80,6 +80,24 @@ test("marks: each has its own id, and later ones carry the last new start along"
   assert.deepEqual([readMark("a", "t")?.server?.pid, readMark("a", "t")?.before?.pid], [6, 5]);
   writeFileSync(join(dir, "a.t.mark"), '{"id":"1","event":"Other"}');
   assert.equal(readMark("a", "t"), undefined);
+});
+
+test("a removed mark comes back, also into one that a hook has written since", () => {
+  writeMark("a1", "t9", "SessionStart", { newest: true, loadedAt: 5 });
+  const before = readMark("a1", "t9");
+  removeMark("a1", "t9");
+  restoreMark("a1", "t9", before);
+  assert.deepEqual(readMark("a1", "t9"), before);
+
+  removeMark("a1", "t9");
+  writeMark("a1", "t9", "Stop");
+  restoreMark("a1", "t9", before);
+  const { event, start, loadedAt } = readMark("a1", "t9")!;
+  assert.deepEqual([event, start, loadedAt], ["Stop", before!.start, 5]);
+
+  writeMark("a1", "t9", "SessionStart", { newest: true, loadedAt: 6 });
+  restoreMark("a1", "t9", before);
+  assert.equal(readMark("a1", "t9")?.loadedAt, 6, "a newer start stays");
 });
 
 test("pending events: counted by kind, removed one by one", () => {

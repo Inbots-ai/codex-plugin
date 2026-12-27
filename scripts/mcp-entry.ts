@@ -7,6 +7,7 @@ url = "https://mcp.inbots.co/?client=codex-plugin"
 http_headers_helper = '''node -e "import(require('url').pathToFileURL(require('os').homedir()+'/.inbots/codex/mcp-headers.mjs')).then(m=>m.print())"'''
 # inbots: end
 `;
+export const SERVER_URL = /^url = "(.*)"$/m.exec(ENTRY)![1]!;
 
 // Our whole lines, with either kind of line end. The user's git may change them. When the user picks "Always allow" for a
 // tool, Codex saves that as a table of its own before our last line. It can't change the server, so it may be there.
